@@ -1,0 +1,1120 @@
+import { FoodCalculatorItem, GroupOrder, GroupOrderItem, OrderChannel, OrderPaymentStatus } from '../types';
+import {
+  calculateBitaliRemainingBalance,
+  calculateSetRemainingBalance,
+  executePeresipka,
+} from './foodCalculatorMath';
+import { normalizeFoodName } from './menuParser';
+import { getTashkentDateKey } from './tashkentTime';
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function containsWholeWordOrPhrase(text: string, phrase: string): boolean {
+  const cleanPhrase = phrase.trim().toLowerCase();
+  if (!cleanPhrase) return false;
+  const re = new RegExp(
+    `(?:^|[^a-zA-Z\\u0400-\\u04FF0-9])${escapeRegExp(cleanPhrase)}(?:$|[^a-zA-Z\\u0400-\\u04FF0-9])`,
+    'i'
+  );
+  return re.test(text);
+}
+
+export interface ParsedRawOrder {
+  orderNumber: string;
+  branch: 'osiyo' | 'ishonch';
+  channel: OrderChannel;
+  groupTitle?: string;
+  requestedContainer: 'set' | 'single';
+  phone: string;
+  clientUsername?: string;
+  targetTime: string;
+  notes: string;
+  rawDishes: Array<{ nameQuery: string; quantity: number }>;
+}
+
+export const ORDER_TEMPLATES = {
+  lavka: `Zakaz(Lavka) 4: kadishva✅a
+
+9 Osh
+(bitali idishda)`,
+  chaka_setli: `Zakaz(Chaka Savdo) 27: doctor
+
+Kfs 4
+Shashlik 2
+Balero 2
+Lagmon 2
+
+Shorva 8🍲🍲
+(Setli idishda)
+12:00-13:00
+
+Medikal Nur klinika
+977490850 klinikani nomeri`,
+  chaka_bitali: `Zakaz(Chaka Savdo) 28: klinika
+
+Lagmon 3
+Manti 4
+(bitali idishda)
+12:30
+
+901234567`,
+  mahalla: `Кфс 30
+Лагмон 40
+Балеро 20
+Мошкичири 25
+Товук шашлык 35`,
+};
+
+/**
+ * Dish Synonyms and Aliases mapping for Central Kitchen (Osiyo Catering & Ishonchli Taom)
+ */
+const DISH_ALIASES: Record<string, string[]> = {
+  food_qozon_kabob: [
+    'qozon kavob',
+    'qozon kabob',
+    'qozon',
+    'kavob',
+    'kabob',
+    'казан кебаб',
+    'козон кабоб',
+    'козон кавоб',
+  ],
+  food_kuriniy_kebab: [
+    'куриный казан кебаб',
+    'куриный казан',
+    'куриный',
+    'tovuq kebab',
+    'tovuq qozon',
+    'куриный кебаб',
+  ],
+  food_kotlet: ['kotlet', 'котлет', 'katlet', 'котлеты'],
+  food_jarkop: ['jarkop', 'жаркоп', 'jarkob', 'жаркоб', 'jarkop go‘sht'],
+  food_manti: ['manti', 'манти', 'mantiya', 'манты'],
+  food_shurva: ['shorva', "sho'rva", 'sho‘rva', 'shurva', 'suyuq', 'шорва', 'шўрва', 'суюк', 'суйик'],
+  food_osh: ['osh', 'palov', 'plov', 'ош', 'плов', 'палов'],
+  food_langet: ['langet', 'лангет'],
+  food_tok: ['tok', 'dolma', 'ток', 'долма'],
+  food_halim: ['halim', 'xalim', 'халим', 'холим'],
+  food_spagetti: ['spagetti', 'spaghetti', 'спагетти', 'makaron', 'макарон'],
+  food_lagmon: ['lagmon', 'lag‘mon', "lag'mon", 'lamon', 'qovurma lagmon', 'qovuram lagmon', 'лагмон', 'лагман', 'лағмон', 'жаренный лагман', 'ковурма лагмон'],
+  food_kfc: ['kfs', 'kfc', 'кфс'],
+  food_shashlik: ['shashlik', 'wawlik', 'tovuq shashlik', 'шашлык', 'куриный шашлык', 'шашлик'],
+  food_balero: ['kurisa baliro', 'kuritsa balero', 'balero', 'baliro', 'балеро', 'курица балеро'],
+  food_moshkichiri: ['mowkichiri', 'moshkichiri', 'mochkichiri', 'mochkra', 'mosh', 'мошкичири', 'мош'],
+  food_teftel: ['teftel', 'тефтель', 'тефтели'],
+  food_say: ['say', 'sai', 'сай'],
+  food_nagets: ['нагетс', 'наггетс', 'наггетсы', 'нагет', 'nagets', 'naggets', 'naget', 'nuggets'],
+  food_kuritsa_gribami: ['курица с грибами', 'курица с гриб', 'kuritsa s gribami', 'tovuq qo‘ziqorin', "tovuq qo'ziqorin"],
+  food_krilishki: ['крылышки', 'крилишки', 'krilishki', 'krylishki', 'qanotcha'],
+  food_bifshteks: ['бифштекс', 'bifshteks', 'bifstek'],
+  food_kievskiy: ['киевский', 'киевская', 'киеский', 'kveskiy', 'kievskiy', 'kiyevskiy', 'kveski'],
+};
+
+/**
+ * Clean phone number into neat Uzbekistan format: +998 90 480 03 39
+ */
+export function formatUzbekPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length === 9) {
+    return `+998 ${digits.slice(0, 2)} ${digits.slice(2, 5)} ${digits.slice(5, 7)} ${digits.slice(7, 9)}`;
+  }
+  if (digits.length === 12 && digits.startsWith('998')) {
+    const d = digits.slice(3);
+    return `+998 ${d.slice(0, 2)} ${d.slice(2, 5)} ${d.slice(5, 7)} ${d.slice(7, 9)}`;
+  }
+  return raw.trim();
+}
+
+/**
+ * Extract Telegram @username from order message text (excluding bot handle)
+ */
+export function extractClientUsername(rawText: string): string | undefined {
+  if (!rawText) return undefined;
+  const matches = rawText.match(/@([a-zA-Z0-9_]{4,32})/g);
+  if (!matches) return undefined;
+  for (const m of matches) {
+    const clean = m.slice(1).trim();
+    if (clean.toLowerCase() === 'osiyodeliverybot') continue;
+    return clean;
+  }
+  return undefined;
+}
+
+/**
+ * Detect whether a Telegram message is likely a customer/branch group order
+ * (supports Cyrillic & Latin dish names, multi-line or 1-line orders with qty)
+ */
+export function looksLikeGroupOrder(rawText: string): boolean {
+  const trimmed = rawText.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+
+  // Explicit order keywords
+  if (/(?:zakz|zakaz|заказ|buyurtma|order\s*#?\d)/i.test(lower)) {
+    return true;
+  }
+
+  // Must not be a question or informational query
+  if (trimmed.includes('?')) return false;
+
+  // Check if message contains any known dish alias AND a number/quantity
+  const hasQty = /\b\d+\b/.test(trimmed);
+  if (!hasQty) return false;
+
+  for (const aliases of Object.values(DISH_ALIASES)) {
+    for (const alias of aliases) {
+      if (lower.includes(alias)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+const KNOWN_LAVKA_LOCATIONS = [
+  'kadishva',
+  'qatortol',
+  'farxadskiy',
+  'farxad',
+  'farxod',
+  'xonabod',
+  'tansiqboyev',
+  'tansiqboev',
+  'chorsu',
+  'sergeli',
+  'yunusobod',
+  'chilanzar',
+  'chilonzor',
+  'beruniy',
+  'qoyliq',
+  "qo'yliq",
+  'farhod',
+  'sebzor',
+  'oloy',
+  'parkent',
+  'karasu',
+  'aviator',
+  'maksim gorkiy',
+  'tuzel',
+  'lisunova',
+];
+
+const CANONICAL_FOOD_META: Record<string, { name: string; bitaliOnly: boolean }> = {
+  food_qozon_kabob: { name: 'Qozon Kabob', bitaliOnly: false },
+  food_kuriniy_kebab: { name: 'Куриный казан кебаб', bitaliOnly: false },
+  food_kotlet: { name: 'Котлет', bitaliOnly: false },
+  food_jarkop: { name: 'Jarkop', bitaliOnly: false },
+  food_manti: { name: 'Манти', bitaliOnly: false },
+  food_shurva: { name: 'Suyuq Sho‘rva', bitaliOnly: true },
+  food_osh: { name: 'Ош (Плов)', bitaliOnly: false },
+  food_langet: { name: 'Лангет', bitaliOnly: false },
+  food_tok: { name: 'Ток (Долма)', bitaliOnly: false },
+  food_halim: { name: 'Халим', bitaliOnly: false },
+  food_spagetti: { name: 'Макарон (Спагетти)', bitaliOnly: false },
+  food_lagmon: { name: 'Lag‘mon', bitaliOnly: false },
+  food_kfc: { name: 'Кфс (KFC)', bitaliOnly: false },
+  food_shashlik: { name: 'Tovuq Shashlik', bitaliOnly: false },
+  food_balero: { name: 'Kuritsa Balero', bitaliOnly: false },
+  food_moshkichiri: { name: 'Moshkichiri', bitaliOnly: false },
+  food_teftel: { name: 'Teftel', bitaliOnly: false },
+  food_say: { name: 'Say', bitaliOnly: false },
+  food_nagets: { name: 'Нагетс', bitaliOnly: false },
+  food_kuritsa_gribami: { name: 'Курица с грибами', bitaliOnly: false },
+  food_krilishki: { name: 'Крылышки', bitaliOnly: false },
+  food_bifshteks: { name: 'Бифштекс', bitaliOnly: false },
+  food_kievskiy: { name: 'Киевский котлет', bitaliOnly: false },
+};
+
+function resolveCanonicalFoodId(query: string): string | null {
+  const q = query.toLowerCase().trim();
+  for (const [foodId, aliases] of Object.entries(DISH_ALIASES)) {
+    for (const alias of aliases) {
+      if (q === alias || q.includes(alias) || (q.length >= 3 && alias.includes(q))) {
+        return foodId;
+      }
+    }
+  }
+  return null;
+}
+
+function cleanLavkaGroupTitle(rawAfterMatch: string): string {
+  // Remove emojis, trailing single-letter courier markers (like "✅a", "✅B"), punctuation, container hints
+  let cleaned = rawAfterMatch
+    .replace(/[\u{1F300}-\u{1F9FF}❤️✅✔️🙅‍♀🙅‍♂️]/gu, ' ')
+    .replace(/\(\s*(?:lavka|лавка|chakk?a\s*savdo|mahalla|bitali\s*idishda|bittali\s*idishda|setli\s*idishda)\s*\)/gi, ' ')
+    .replace(/\b(?:lavka|лавка)\b/gi, ' ')
+    .replace(/[:#\-_]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Remove trailing isolated 1-2 letter tags like "a", "B", "x", "o" left after "✅"
+  cleaned = cleaned.replace(/\s+[a-zA-Zа-яА-ЯёЁ]{1,2}$/, '').trim();
+  if (!cleaned) return '';
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+/**
+ * Parse raw Telegram group message into structured data
+ */
+export function parseRawGroupOrderMessage(
+  rawText: string,
+  defaultBranch: 'osiyo' | 'ishonch' = 'osiyo',
+  lockBranch: boolean = false
+): ParsedRawOrder {
+  const lines = rawText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  const fullTextLower = rawText.toLowerCase();
+
+  // Branch detection: if called from a bound Telegram group (lockBranch = true),
+  // NEVER let random words inside notes flip the order to the other branch.
+  let branch: 'osiyo' | 'ishonch' = defaultBranch;
+  if (!lockBranch) {
+    if (fullTextLower.includes('ishonch') || fullTextLower.includes('ишонч')) {
+      branch = 'ishonch';
+    } else if (
+      fullTextLower.includes('азия') ||
+      fullTextLower.includes('aziyaga') ||
+      fullTextLower.includes('азияга') ||
+      fullTextLower.includes('osiyo')
+    ) {
+      branch = 'osiyo';
+    }
+  }
+
+  let orderNumber = '';
+  let phone = '';
+  let targetTime = '';
+  let headerRemainder = '';
+  const noteLines: string[] = [];
+  const rawDishes: Array<{ nameQuery: string; quantity: number }> = [];
+
+  for (const line of lines) {
+    const lower = line.toLowerCase();
+
+    // Skip standalone container tag lines like "(Setli idishda)" or "(bitali idishda)"
+    if (/^\(?\s*(?:setli|сетли|bitali|bittali)\s*(?:idishda|idish)?\s*\)?$/i.test(line)) {
+      continue;
+    }
+
+    // 1. Check for Order Number (e.g. "Zakaz(Lavka) 4: kadishva✅a", "Zakaz(Chaka Savdo) 27: doctor", "❤️ Zakaz ❤️ 22")
+    const orderMatch =
+      line.match(/(?:zakz|zakaz|заказ|order|buyurtma)(?:\s*\([^)]*\))?[^\d]*(\d+)/i) ||
+      line.match(/^[^\d]*#(\d+)/);
+
+    if (orderMatch && !orderNumber) {
+      orderNumber = `Zakaz #${orderMatch[1]}`;
+      const afterMatch = line
+        .replace(/❤️/g, '')
+        .replace(orderMatch[0], '')
+        .replace(/\(\s*(?:lavka|лавка|chakk?a\s*savdo|mahalla)\s*\)/gi, '')
+        .replace(/[#:\-_✅]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (afterMatch.length > 0) {
+        headerRemainder = afterMatch;
+        noteLines.push(afterMatch);
+      }
+      continue;
+    }
+
+    // 2. Check for Phone Number (e.g. +998949808806, 901151004, 977781905 Темур ака)
+    const phoneMatch = line.match(/(?:\+?998[\s\-]*\d[\d\s\-]{7,11})|(?:(?:33|55|71|77|88|9[012345789])[\s\-]*\d{3}[\s\-]*\d{2}[\s\-]*\d{2})|(?:\b\d{9}\b)/);
+    if (phoneMatch) {
+      if (!phone) {
+        phone = formatUzbekPhone(phoneMatch[0]);
+      }
+      continue;
+    }
+
+    // 3. Check for Target Time or Time Range (e.g. "12:00-13:00", "12:00_13:00", "12 00 ga", "11:30✅")
+    const timeMatch = line.match(/(\b\d{1,2}[:._\/\-]\d{2}\b(?:\s*[-_\/]\s*\d{1,2}[:._\/\-]\d{2})?(?:\s*ga)?|\b\d{1,2}\s+\d{2}\s*ga\b)/i);
+    if (timeMatch) {
+      if (!targetTime) {
+        const cleanTime = timeMatch[1].replace(/\s*ga/i, '').replace(/\s+/g, ':').replace(/[_\/]/g, ':');
+        targetTime = cleanTime;
+      }
+      continue;
+    }
+
+    // 3.5 Check for Monetary Price / Sum lines (e.g. "120.000", "50.000 so'm", "190 000")
+    const isPriceLine =
+      /^\s*\d{1,4}[.,\s]000\s*(?:so['‘ʻ]?m|sum|сум)?\s*$/i.test(line) ||
+      /^\s*\d{5,7}\s*(?:so['‘ʻ]?m|sum|сум)?\s*$/i.test(line);
+    if (isPriceLine) {
+      noteLines.push(`Summa: ${line.trim()}`);
+      continue;
+    }
+
+    // 4. Check for Side items / Special requests (only if line does NOT contain a dish+qty pair)
+    const strippedContainerLine = line
+      .replace(/\(\s*(?:setli|сетли|bitali|bittali)\s*(?:idishda|idish)?\s*\)/gi, ' ')
+      .trim();
+    const hasLineNumber = /\b\d{1,3}\b/.test(strippedContainerLine);
+    const hasDishInLine =
+      hasLineNumber &&
+      Object.values(DISH_ALIASES).some((aliases) =>
+        aliases.some((alias) =>
+          alias.length <= 4
+            ? containsWholeWordOrPhrase(strippedContainerLine, alias)
+            : strippedContainerLine.toLowerCase().includes(alias)
+        )
+      );
+
+    if (
+      !hasDishInLine &&
+      (lower.includes('non') ||
+        lower.includes('нон') ||
+        lower.includes('salat') ||
+        lower.includes('kanpot') ||
+        lower.includes('kampot') ||
+        lower.includes('kompot') ||
+        lower.includes('karkade') ||
+        lower.includes('choy') ||
+        lower.includes('idishda') ||
+        lower.includes('qora') ||
+        lower.includes('eski') ||
+        lower.includes('solila') ||
+        lower.includes('berila') ||
+        lower.includes('keremas') ||
+        lower.includes('керемас') ||
+        lower.includes('shorvasiz') ||
+        lower.includes('шурвасиз') ||
+        lower.includes('suyuqsiz') ||
+        lower.includes('moomkin') ||
+        lower.includes('mumkin') ||
+        lower.includes('dostavka') ||
+        lower.includes('yetkazish'))
+    ) {
+      noteLines.push(line.replace(/❤️/g, '').trim());
+      continue;
+    }
+
+    // 5. Check for Dish and Quantity (e.g. "Jarkop 3", "Osh 2", "Кфс х1", "1 та лангет", "Shorva 1🍲")
+    const cleanLine = strippedContainerLine
+      .replace(/@[a-zA-Z0-9_]{3,32}/g, ' ')
+      .replace(/[\u{1F300}-\u{1F9FF}❤️✅✔️🙅‍♀🙅‍♂️]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!cleanLine) continue;
+    const qtyTrailingMatch = cleanLine.match(/^(.*?)\s*[-–xх×]?\s*(\d{1,3})\s*(?:ta|та|dona|порц(?:ии|ию)?)?$/i);
+    const qtyLeadingMatch = cleanLine.match(/^(\d{1,3})\s*(?:(?:ta|та|dona|порц(?:ии|ию)?)\s+)?([a-zA-Z\u0400-\u04FF].*)$/i);
+
+    const hasAlpha = (s: string) => /[a-zA-Z\u0400-\u04FF]{2,}/.test(s) && !/^\+?\d/.test(s.trim());
+
+    if (qtyLeadingMatch && hasAlpha(qtyLeadingMatch[2])) {
+      const qty = parseInt(qtyLeadingMatch[1], 10);
+      const dishName = qtyLeadingMatch[2].trim();
+      if (dishName && qty > 0 && qty <= 500) {
+        rawDishes.push({ nameQuery: dishName, quantity: qty });
+        continue;
+      }
+    } else if (qtyTrailingMatch && hasAlpha(qtyTrailingMatch[1])) {
+      const dishName = qtyTrailingMatch[1].replace(/[-–:]+$/, '').trim();
+      const qty = parseInt(qtyTrailingMatch[2], 10);
+      if (dishName && qty > 0 && qty <= 500) {
+        rawDishes.push({ nameQuery: dishName, quantity: qty });
+        continue;
+      }
+    } else {
+      const genericQtyMatch = cleanLine.match(/\b(\d{1,3})\b/);
+      if (genericQtyMatch) {
+        const qty = parseInt(genericQtyMatch[1], 10);
+        const namePart = cleanLine
+          .replace(genericQtyMatch[0], '')
+          .replace(/[^\w\s\u0400-\u04FF‘ʻ'`]/gu, '')
+          .trim();
+        if (hasAlpha(namePart) && qty > 0 && qty <= 500) {
+          rawDishes.push({ nameQuery: namePart, quantity: qty });
+          continue;
+        }
+      }
+      noteLines.push(line.replace(/❤️/g, '').trim());
+    }
+  }
+
+  // Channel & Container resolution
+  let channel: OrderChannel = branch === 'ishonch' ? 'ishonch' : 'chaka_savdo';
+  let groupTitle: string | undefined = undefined;
+
+  if (branch === 'osiyo') {
+    const hasLavkaKeyword =
+      /\(\s*lavka\s*\)/i.test(fullTextLower) ||
+      /\b(?:lavka|лавка)\b/i.test(fullTextLower);
+    const matchedKnownLavka = KNOWN_LAVKA_LOCATIONS.find((loc) => fullTextLower.includes(loc));
+    const hasChakaKeyword =
+      /\(\s*chakk?a\s*savdo\s*\)/i.test(fullTextLower) ||
+      /\bchakk?a\s*savdo\b/i.test(fullTextLower) ||
+      /\bko['‘ʻ]?cha\b/i.test(fullTextLower);
+    const hasMahallaKeyword =
+      /\(\s*mahalla\s*\)/i.test(fullTextLower) ||
+      /\b(?:mahalla|махалла)\b/i.test(fullTextLower);
+
+    const totalRawQty = rawDishes.reduce((s, d) => s + d.quantity, 0);
+    const looksLikeBulkMahalla =
+      !orderNumber &&
+      !phone &&
+      !targetTime &&
+      !hasLavkaKeyword &&
+      !hasChakaKeyword &&
+      !fullTextLower.includes('setli') &&
+      !fullTextLower.includes('сетли') &&
+      (totalRawQty >= 15 || rawDishes.length >= 3);
+
+    if (hasMahallaKeyword || looksLikeBulkMahalla) {
+      channel = 'mahalla';
+      groupTitle = 'Mahalla Catering';
+      if (!orderNumber) orderNumber = 'Mahalla Catering';
+    } else if (hasLavkaKeyword || (!hasChakaKeyword && Boolean(matchedKnownLavka))) {
+      channel = 'lavka';
+      const cleanedTitle = headerRemainder ? cleanLavkaGroupTitle(headerRemainder) : '';
+      groupTitle =
+        cleanedTitle ||
+        (matchedKnownLavka ? matchedKnownLavka.charAt(0).toUpperCase() + matchedKnownLavka.slice(1) : 'Lavka');
+    } else {
+      channel = 'chaka_savdo';
+      if (headerRemainder) {
+        groupTitle = cleanLavkaGroupTitle(headerRemainder) || undefined;
+      }
+    }
+  }
+
+  // Container detection:
+  // - Ishonchli Taom -> strictly Bittali ('single')
+  // - Lavka -> strictly Bittali ('single')
+  // - Mahalla -> strictly Bittali ('single')
+  // - Chaka Savdo -> 'set' if (Setli idishda) / setli / 5 tali / lanchboks; 'single' if (bitali idishda) or default
+  let requestedContainer: 'set' | 'single' = 'single';
+  if (branch === 'osiyo' && channel === 'chaka_savdo') {
+    const hasExplicitSetli =
+      fullTextLower.includes('setli') ||
+      fullTextLower.includes('сетли') ||
+      fullTextLower.includes('5 tali') ||
+      fullTextLower.includes('5tali') ||
+      fullTextLower.includes('lanchboks');
+    const hasExplicitBitali =
+      /\(\s*(?:bitali|bittali)\s*(?:idishda|idish)?\s*\)/i.test(fullTextLower);
+
+    if (hasExplicitSetli && !hasExplicitBitali) {
+      requestedContainer = 'set';
+    }
+  }
+
+  if (!orderNumber) {
+    orderNumber = channel === 'mahalla' ? 'Mahalla Catering' : `Zakaz #${Math.floor(10 + Math.random() * 89)}`;
+  }
+
+  const clientUsername = extractClientUsername(rawText);
+
+  return {
+    orderNumber,
+    branch,
+    channel,
+    groupTitle,
+    requestedContainer,
+    phone,
+    clientUsername,
+    targetTime: targetTime || '12:00',
+    notes: noteLines.filter((n) => n.length > 0).join(', '),
+    rawDishes,
+  };
+}
+
+/**
+ * Match a raw query against food calculator items list using synonyms
+ */
+export function matchFoodItem(
+  query: string,
+  foods: FoodCalculatorItem[]
+): FoodCalculatorItem | null {
+  const q = query.toLowerCase().trim();
+  if (!q) return null;
+  const qNormalized = normalizeFoodName(q).toLowerCase();
+
+  // 1a. Exact name or normalized name match (prevents "Киевский котлет" matching "Котлет")
+  for (const food of foods) {
+    const fName = food.food_name.toLowerCase().trim();
+    if (fName === q || normalizeFoodName(fName).toLowerCase() === qNormalized) {
+      return food;
+    }
+  }
+
+  // 1b. Canonical alias resolution sorted by longest matching alias first
+  const aliasMatches: Array<{ foodId: string; aliasLen: number }> = [];
+  for (const [foodId, aliases] of Object.entries(DISH_ALIASES)) {
+    for (const alias of aliases) {
+      const matched =
+        alias.length <= 4
+          ? containsWholeWordOrPhrase(q, alias) || q === alias
+          : q.includes(alias);
+      if (matched) {
+        aliasMatches.push({ foodId, aliasLen: alias.length });
+      }
+    }
+  }
+  aliasMatches.sort((a, b) => b.aliasLen - a.aliasLen);
+
+  for (const { foodId } of aliasMatches) {
+    const foundById = foods.find((f) => f.id === foodId);
+    if (foundById) return foundById;
+    const aliases = DISH_ALIASES[foodId] || [];
+    const foundByAliasName = foods.find((f) => {
+      const fn = f.food_name.toLowerCase();
+      return aliases.some((a) =>
+        a.length <= 4 ? containsWholeWordOrPhrase(fn, a) : fn.includes(a)
+      );
+    });
+    if (foundByAliasName) return foundByAliasName;
+  }
+
+  // 2. Safe whole-word / longer substring match against current foods list
+  for (const food of foods) {
+    const fName = food.food_name.toLowerCase();
+    if (q.length <= 4) {
+      if (containsWholeWordOrPhrase(fName, q)) return food;
+    } else if (fName.includes(q) || q.includes(fName)) {
+      return food;
+    }
+  }
+
+  // 3. Specific fallback keywords (ordered specific-first)
+  if (q.includes('киев') || q.includes('kiev') || q.includes('kvesk')) {
+    return foods.find((f) => f.id === 'food_kievskiy') || null;
+  }
+  if (q.includes('курица с гриб') || q.includes('grib') || q.includes('qo‘ziqorin') || q.includes("qo'ziqorin")) {
+    return foods.find((f) => f.id === 'food_kuritsa_gribami') || null;
+  }
+  if (q.includes('нагет') || q.includes('наггет') || q.includes('naget') || q.includes('nugget')) {
+    return foods.find((f) => f.id === 'food_nagets') || null;
+  }
+  if (q.includes('крылыш') || q.includes('крилиш') || q.includes('krilish') || q.includes('kryl')) {
+    return foods.find((f) => f.id === 'food_krilishki') || null;
+  }
+  if (q.includes('бифштек') || q.includes('bifshtek') || q.includes('bifstek')) {
+    return foods.find((f) => f.id === 'food_bifshteks') || null;
+  }
+  if (q.includes('jarkop') || q.includes('жаркоп') || q.includes('jarkob')) {
+    return foods.find((f) => f.id === 'food_jarkop') || null;
+  }
+  if (q.includes('kotlet') || q.includes('котлет')) {
+    return foods.find((f) => f.id === 'food_kotlet') || null;
+  }
+  if (q.includes('куриный') || (q.includes('tovuq') && q.includes('kebab'))) {
+    return foods.find((f) => f.id === 'food_kuriniy_kebab') || null;
+  }
+  if (q.includes('kavob') || q.includes('kabob') || q.includes('qozon')) {
+    return foods.find((f) => f.id === 'food_qozon_kabob') || null;
+  }
+  if (q.includes('shorva') || q.includes('shurva') || q.includes('sho‘rva') || q.includes("sho'rva") || q.includes('suyuq') || q.includes('суюк') || q.includes('суйик')) {
+    return foods.find((f) => f.id === 'food_shurva') || null;
+  }
+  if (q.includes('manti') || q.includes('манти')) {
+    return foods.find((f) => f.id === 'food_manti') || null;
+  }
+  if (q.includes('mowkichiri') || q.includes('moshkichiri') || q.includes('mochkichiri') || q.includes('мошкичири') || containsWholeWordOrPhrase(q, 'mosh') || containsWholeWordOrPhrase(q, 'мош')) {
+    return foods.find((f) => f.id === 'food_moshkichiri') || null;
+  }
+  if (containsWholeWordOrPhrase(q, 'osh') || containsWholeWordOrPhrase(q, 'ош') || q.includes('plov') || q.includes('palov') || q.includes('плов')) {
+    return foods.find((f) => f.id === 'food_osh') || null;
+  }
+  if (q.includes('langet') || q.includes('лангет')) {
+    return foods.find((f) => f.id === 'food_langet') || null;
+  }
+  if (containsWholeWordOrPhrase(q, 'tok') || containsWholeWordOrPhrase(q, 'ток') || q.includes('dolma') || q.includes('долма')) {
+    return foods.find((f) => f.id === 'food_tok') || null;
+  }
+  if (q.includes('halim') || q.includes('xalim') || q.includes('халим')) {
+    return foods.find((f) => f.id === 'food_halim') || null;
+  }
+  if (q.includes('spagetti') || q.includes('makaron') || q.includes('макарон')) {
+    return foods.find((f) => f.id === 'food_spagetti') || null;
+  }
+  if (q.includes('lagmon') || q.includes('лагмон') || q.includes('лағмон') || q.includes('lamon') || q.includes('лагман')) {
+    return foods.find((f) => f.id === 'food_lagmon') || null;
+  }
+  if (q.includes('kfs') || q.includes('kfc') || q.includes('кфс')) {
+    return foods.find((f) => f.id === 'food_kfc') || null;
+  }
+  if (q.includes('shashlik') || q.includes('wawlik') || q.includes('шашлык') || q.includes('шашлик')) {
+    return foods.find((f) => f.id === 'food_shashlik') || null;
+  }
+  if (q.includes('balero') || q.includes('baliro') || q.includes('балеро')) {
+    return foods.find((f) => f.id === 'food_balero') || null;
+  }
+  if (q.includes('teftel') || q.includes('тефтел')) {
+    return foods.find((f) => f.id === 'food_teftel') || null;
+  }
+  if (containsWholeWordOrPhrase(q, 'say') || containsWholeWordOrPhrase(q, 'sai') || containsWholeWordOrPhrase(q, 'сай')) {
+    return foods.find((f) => f.id === 'food_say') || null;
+  }
+
+  return null;
+}
+
+/**
+ * Compute newly added items between previous order items and updated order items (for Mahalla timestamped edit logs)
+ */
+export function computeAddedItemsDiff(
+  prevItems: Array<{ foodId: string; foodName: string; quantity: number }>,
+  nextItems: Array<{ foodId: string; foodName: string; quantity: number }>
+): Array<{ foodName: string; quantity: number }> {
+  const prevMap = new Map<string, number>();
+  for (const it of prevItems) {
+    const key = it.foodId || it.foodName.toLowerCase();
+    prevMap.set(key, (prevMap.get(key) || 0) + it.quantity);
+  }
+
+  const diff: Array<{ foodName: string; quantity: number }> = [];
+  const nextAgg = new Map<string, { foodName: string; quantity: number }>();
+  for (const it of nextItems) {
+    const key = it.foodId || it.foodName.toLowerCase();
+    const cur = nextAgg.get(key);
+    if (cur) {
+      cur.quantity += it.quantity;
+    } else {
+      nextAgg.set(key, { foodName: it.foodName, quantity: it.quantity });
+    }
+  }
+
+  for (const [key, item] of nextAgg.entries()) {
+    const prevQty = prevMap.get(key) || 0;
+    const delta = item.quantity - prevQty;
+    if (delta > 0) {
+      diff.push({ foodName: item.foodName, quantity: delta });
+    }
+  }
+
+  return diff;
+}
+
+/**
+ * Aggregate 7-day Lavka group dish consumption history so Admins avoid repeating dishes 2-3x/week per Lavka branch
+ */
+export function aggregateLavkaWeeklyHistory(
+  orders: GroupOrder[],
+  referenceDateKey: string = getTashkentDateKey(),
+  daysWindow: number = 7
+): Array<{
+  groupTitle: string;
+  dishes: Array<{
+    foodName: string;
+    totalQuantity: number;
+    dates: string[];
+    lastDate: string;
+    orderCount: number;
+  }>;
+}> {
+  const refTime = Date.parse(`${referenceDateKey}T23:59:59+05:00`);
+  const minTime = refTime - daysWindow * 24 * 60 * 60 * 1000;
+
+  const branchMap = new Map<
+    string,
+    {
+      groupTitle: string;
+      dishes: Map<
+        string,
+        {
+          foodName: string;
+          totalQuantity: number;
+          dates: Set<string>;
+          lastDate: string;
+          orderCount: number;
+        }
+      >;
+    }
+  >();
+
+  for (const order of orders) {
+    if (order.status === 'cancelled' || order.channel !== 'lavka') continue;
+    const createdStr = order.createdAt || `${referenceDateKey}T00:00:00+05:00`;
+    const createdMs = Date.parse(createdStr);
+    const datePart = Number.isNaN(createdMs) ? createdStr.slice(0, 10) : getTashkentDateKey(new Date(createdMs));
+    if (!Number.isNaN(createdMs) && (createdMs < minTime || createdMs > refTime)) {
+      continue;
+    }
+
+    const title = (order.groupTitle || 'Lavka Guruhi').trim();
+    const titleKey = title.toLowerCase();
+    if (!branchMap.has(titleKey)) {
+      branchMap.set(titleKey, { groupTitle: title, dishes: new Map() });
+    }
+    const branchEntry = branchMap.get(titleKey)!;
+
+    for (const item of order.items || []) {
+      const dishKey = item.foodName.toLowerCase().trim();
+      if (!branchEntry.dishes.has(dishKey)) {
+        branchEntry.dishes.set(dishKey, {
+          foodName: item.foodName,
+          totalQuantity: 0,
+          dates: new Set(),
+          lastDate: datePart,
+          orderCount: 0,
+        });
+      }
+      const dishEntry = branchEntry.dishes.get(dishKey)!;
+      dishEntry.totalQuantity += item.quantity;
+      dishEntry.orderCount += 1;
+      dishEntry.dates.add(datePart);
+      if (datePart > dishEntry.lastDate) {
+        dishEntry.lastDate = datePart;
+      }
+    }
+  }
+
+  return Array.from(branchMap.values())
+    .map((b) => ({
+      groupTitle: b.groupTitle,
+      dishes: Array.from(b.dishes.values())
+        .map((d) => ({
+          foodName: d.foodName,
+          totalQuantity: d.totalQuantity,
+          dates: Array.from(d.dates).sort(),
+          lastDate: d.lastDate,
+          orderCount: d.orderCount,
+        }))
+        .sort((a, b2) => b2.dates.length - a.dates.length || b2.totalQuantity - a.totalQuantity),
+    }))
+    .sort((a, b) => a.groupTitle.localeCompare(b.groupTitle));
+}
+
+export interface ProcessGroupOrderOptions {
+  telegramMessageKey?: string;
+  preserveOrderId?: string;
+  preserveOrderNumber?: string;
+  preserveCreatedAt?: string;
+  editCount?: number;
+  clientUsername?: string;
+  preservePaymentStatus?: OrderPaymentStatus;
+  preservePaidAmount?: number;
+}
+
+/**
+ * Reverse an existing GroupOrder's impact on FoodCalculatorItem counters (used on edited_message & cancellation)
+ */
+export function reverseGroupOrderFromFoods(
+  order: GroupOrder,
+  foods: FoodCalculatorItem[]
+): void {
+  const channel = order.channel || (order.branch === 'ishonch' ? 'ishonch' : 'chaka_savdo');
+  for (const item of order.items) {
+    const food = foods.find((f) => f.id === item.foodId);
+    if (!food) continue;
+
+    if (channel === 'mahalla') {
+      food.mahalla_given_count = Math.max(0, (food.mahalla_given_count || 0) - item.quantity);
+    } else if (channel === 'lavka') {
+      food.lavka_given_count = Math.max(0, (food.lavka_given_count || 0) - item.quantity);
+    } else if (item.containerType === 'set') {
+      food.set_sold_count = Math.max(0, (food.set_sold_count || 0) - item.quantity);
+    } else {
+      food.single_sold_count = Math.max(0, (food.single_sold_count || 0) - item.quantity);
+    }
+
+    if (item.peresipkaApplied && item.peresipkaApplied > 0) {
+      food.replate_needed = Math.max(0, (food.replate_needed || 0) - item.peresipkaApplied);
+    }
+  }
+}
+
+/**
+ * Process a group order message, auto-deduct stock and trigger auto-peresipka
+ */
+export function processGroupOrderMessage(
+  rawText: string,
+  foods: FoodCalculatorItem[],
+  defaultBranch: 'osiyo' | 'ishonch' = 'osiyo',
+  lockBranch: boolean = false,
+  options: ProcessGroupOrderOptions = {}
+): {
+  success: boolean;
+  order: GroupOrder | null;
+  summaryMessage: string;
+  error?: string;
+} {
+  const parsed = parseRawGroupOrderMessage(rawText, defaultBranch, lockBranch);
+
+  if (parsed.rawDishes.length === 0) {
+    return {
+      success: false,
+      order: null,
+      summaryMessage: '',
+      error: 'Matnda taomlar va porsiyalar soni aniqlanmadi.',
+    };
+  }
+
+  // 1. Resolve all raw dish lines & consolidate repeated dishes across edit blocks (e.g. Кфс 30 + Кфс 3 + Кфс 2 = Кфс 35)
+  const consolidatedMap = new Map<
+    string,
+    { food: FoodCalculatorItem; quantity: number; containerType: 'set' | 'single' }
+  >();
+
+  for (const rawDish of parsed.rawDishes) {
+    let food = matchFoodItem(rawDish.nameQuery, foods);
+    const quantity = rawDish.quantity;
+
+    if (!food) {
+      const canonicalId = resolveCanonicalFoodId(rawDish.nameQuery);
+      if (canonicalId) {
+        food = foods.find((f) => f.id === canonicalId) || null;
+      }
+      if (!food) {
+        const meta = canonicalId ? CANONICAL_FOOD_META[canonicalId] : undefined;
+        const normName = meta?.name || normalizeFoodName(rawDish.nameQuery);
+        const isBitaliOnly = meta ? meta.bitaliOnly : parsed.requestedContainer !== 'set';
+        const newFood: FoodCalculatorItem = {
+          id: canonicalId || `food_${Date.now()}_${Math.random().toString(36).substring(7)}`,
+          food_name: normName,
+          set_planned_count: 0,
+          single_planned_count: 0,
+          set_excess_count: 0,
+          single_excess_count: 0,
+          set_sold_count: 0,
+          single_sold_count: 0,
+          ishonch_given_count: 0,
+          mahalla_given_count: 0,
+          lavka_given_count: 0,
+          replate_needed: 0,
+          unit_price_set: 55000,
+          unit_price_single: 45000,
+          is_bitali_only: isBitaliOnly,
+        };
+        foods.push(newFood);
+        food = newFood;
+      }
+    }
+
+    const isSetOrder =
+      parsed.branch === 'osiyo' &&
+      parsed.channel === 'chaka_savdo' &&
+      parsed.requestedContainer === 'set' &&
+      !food.is_bitali_only;
+    const containerType: 'set' | 'single' = isSetOrder ? 'set' : 'single';
+    const mapKey = `${food.id}:${containerType}`;
+
+    const existing = consolidatedMap.get(mapKey);
+    if (existing) {
+      existing.quantity += quantity;
+    } else {
+      consolidatedMap.set(mapKey, { food, quantity, containerType });
+    }
+  }
+
+  // 2. Apply consolidated quantities to FoodCalculatorItem stock
+  const orderItems: GroupOrderItem[] = [];
+  const autoPeresipkaList: Array<{ foodName: string; count: number }> = [];
+
+  for (const { food, quantity, containerType } of consolidatedMap.values()) {
+    let peresipkaCount = 0;
+
+    if (containerType === 'set') {
+      food.set_sold_count = (food.set_sold_count || 0) + quantity;
+    } else {
+      // Check available Bitali balance; Auto-Peresipka is strictly Osiyo-only
+      const bitaliBal = calculateBitaliRemainingBalance(food);
+      if (bitaliBal < quantity && parsed.branch !== 'ishonch') {
+        const deficit = quantity - bitaliBal;
+        if (!food.is_bitali_only && food.set_planned_count > 0) {
+          const setBal = calculateSetRemainingBalance(food);
+          if (setBal >= deficit) {
+            executePeresipka(food, deficit);
+            peresipkaCount = deficit;
+            autoPeresipkaList.push({ foodName: food.food_name, count: deficit });
+          }
+        }
+      }
+
+      if (parsed.channel === 'mahalla') {
+        food.mahalla_given_count = (food.mahalla_given_count || 0) + quantity;
+      } else if (parsed.channel === 'lavka') {
+        food.lavka_given_count = (food.lavka_given_count || 0) + quantity;
+      } else {
+        food.single_sold_count = (food.single_sold_count || 0) + quantity;
+      }
+    }
+
+    const unitPrice =
+      containerType === 'set'
+        ? food.unit_price_set || 55000
+        : food.unit_price_single || 45000;
+    const totalPrice = unitPrice * quantity;
+
+    orderItems.push({
+      foodId: food.id,
+      foodName: food.food_name,
+      quantity,
+      unitPrice,
+      totalPrice,
+      containerType,
+      peresipkaApplied: peresipkaCount > 0 ? peresipkaCount : undefined,
+    });
+  }
+
+  if (orderItems.length === 0) {
+    return {
+      success: false,
+      order: null,
+      summaryMessage: '',
+      error: 'Birorta ham taom qabul qilib bo‘lmadi.',
+    };
+  }
+
+  const totalQuantity = orderItems.reduce((s, it) => s + it.quantity, 0);
+  const totalAmount = orderItems.reduce((s, it) => s + it.totalPrice, 0);
+  const nowIso = new Date().toISOString();
+  const fallbackUsername = options.clientUsername ? options.clientUsername.replace(/^@/, '').trim() : '';
+  const resolvedUsername = parsed.clientUsername || fallbackUsername || undefined;
+
+  const order: GroupOrder = {
+    id: options.preserveOrderId || `gord_${Date.now()}_${Math.random().toString(36).substring(7)}`,
+    orderNumber: options.preserveOrderNumber || parsed.orderNumber,
+    branch: parsed.branch,
+    channel: parsed.channel,
+    groupTitle: parsed.groupTitle,
+    telegramMessageKey: options.telegramMessageKey,
+    editCount: options.editCount,
+    updatedAt: options.editCount ? nowIso : undefined,
+    clientUsername: resolvedUsername,
+    paymentStatus: options.preservePaymentStatus || 'pending',
+    paidAmount: options.preservePaidAmount,
+    clientPhone: parsed.phone || 'Kiritilmagan',
+    targetTime: parsed.targetTime,
+    notes: parsed.notes,
+    items: orderItems,
+    totalQuantity,
+    totalAmount,
+    status: 'new',
+    rawText,
+    createdAt: options.preserveCreatedAt || nowIso,
+  };
+
+  const channelBadge =
+    parsed.channel === 'mahalla'
+      ? '🏘️ Mahalla Catering (Bittali)'
+      : parsed.channel === 'lavka'
+      ? `🏪 Lavka: ${parsed.groupTitle || 'Guruh'} (Bittali)`
+      : parsed.channel === 'ishonch'
+      ? '🏬 Ishonchli Taom Filiali (Bittali)'
+      : '🛍️ Osiyo Catering (Chaka Savdo)';
+
+  const dishLines = orderItems
+    .map(
+      (it) =>
+        `• <b>${it.foodName}</b>: <b>${it.quantity} ta</b> [${it.containerType === 'set' ? '🍱 Setli (5 tali)' : '📦 Bittali'}] (${it.totalPrice.toLocaleString('uz-UZ')} so‘m)`
+    )
+    .join('\n');
+
+  const stockLines = orderItems
+    .map((it) => {
+      const f = foods.find((x) => x.id === it.foodId);
+      const bBal = f ? calculateBitaliRemainingBalance(f) : 0;
+      const sBal = f ? calculateSetRemainingBalance(f) : 0;
+      const showSet = parsed.branch === 'osiyo' && !f?.is_bitali_only;
+      return `• ${it.foodName}: Qoldi: <b>${bBal} Bittali</b>${showSet ? ` | <b>${sBal} Setli</b>` : ''}`;
+    })
+    .join('\n');
+
+  let summaryMessage =
+    `✅ <b>${order.orderNumber} ${options.editCount ? `(Tahrirlandi #${options.editCount})` : 'qabul qilindi va hisoblandi!'}</b>\n` +
+    `📍 <b>Yo‘nalish:</b> ${channelBadge}\n\n` +
+    `🍲 <b>Buyurtma tarkibi:</b>\n${dishLines}\n\n`;
+
+  if (order.notes) {
+    summaryMessage += `🍞 <b>Qo‘shimchalar & Izoh:</b> ${order.notes}\n`;
+  }
+  if (order.clientPhone && order.clientPhone !== 'Kiritilmagan') {
+    summaryMessage += `📞 <b>Telefon:</b> ${order.clientPhone}\n`;
+  }
+  summaryMessage += `⏰ <b>Vaqt:</b> ${order.targetTime}\n`;
+  summaryMessage += `💰 <b>Jami summa:</b> <b>${totalAmount.toLocaleString('uz-UZ')} so‘m</b>\n\n`;
+
+  if (autoPeresipkaList.length > 0) {
+    const pLines = autoPeresipkaList
+      .map((p) => `🔄 <i>${p.foodName}: Bitali yetmagani sababli ${p.count} ta Set ➔ Bitaliga peresipka qilindi!</i>`)
+      .join('\n');
+    summaryMessage += `${pLines}\n\n`;
+  }
+
+  summaryMessage += `📊 <b>Joriy Oshxona Balansi:</b>\n${stockLines}\n\n`;
+  summaryMessage += `📱 <i>Food Calculator'da qoldiqlar avtomatik yangilandi.</i>`;
+
+  return {
+    success: true,
+    order,
+    summaryMessage,
+  };
+}
+
+/**
+ * Kollektiv menyusi keyinroq kiritilganda ham bugungi faol guruh buyurtmalari
+ * menyudagi taomlardan yo'qolib ketmasligi uchun ularni qayta hisoblab ayirib beradi.
+ */
+export function reconcileOrdersOntoFoods(
+  foods: FoodCalculatorItem[],
+  orders: GroupOrder[]
+): FoodCalculatorItem[] {
+  const updated = foods.map((f) => ({ ...f }));
+  for (const order of orders) {
+    if (order.status === 'cancelled') continue;
+    const channel = order.channel || (order.branch === 'ishonch' ? 'ishonch' : 'chaka_savdo');
+    for (const item of order.items || []) {
+      let food =
+        updated.find((f) => f.id === item.foodId) ||
+        matchFoodItem(item.foodName, updated);
+      if (!food) {
+        const canonicalId = resolveCanonicalFoodId(item.foodName);
+        if (canonicalId) {
+          food = updated.find((f) => f.id === canonicalId) || null;
+        }
+        if (!food) {
+          const meta = canonicalId ? CANONICAL_FOOD_META[canonicalId] : undefined;
+          food = {
+            id: item.foodId || canonicalId || `food_${Date.now()}_${Math.random().toString(36).substring(7)}`,
+            food_name: meta?.name || normalizeFoodName(item.foodName),
+            set_planned_count: 0,
+            single_planned_count: 0,
+            set_excess_count: 0,
+            single_excess_count: 0,
+            set_sold_count: 0,
+            single_sold_count: 0,
+            ishonch_given_count: 0,
+            mahalla_given_count: 0,
+            lavka_given_count: 0,
+            replate_needed: 0,
+            unit_price_set: 55000,
+            unit_price_single: 45000,
+            is_bitali_only: item.containerType !== 'set',
+          };
+          updated.push(food);
+        }
+      }
+
+      if (item.containerType === 'set') {
+        food.set_sold_count = (food.set_sold_count || 0) + item.quantity;
+      } else {
+        const bitaliBal = calculateBitaliRemainingBalance(food);
+        if (bitaliBal < item.quantity && order.branch !== 'ishonch') {
+          const deficit = item.quantity - bitaliBal;
+          if (!food.is_bitali_only && food.set_planned_count > 0) {
+            const setBal = calculateSetRemainingBalance(food);
+            if (setBal >= deficit) {
+              executePeresipka(food, deficit);
+            }
+          }
+        }
+        if (channel === 'mahalla') {
+          food.mahalla_given_count = (food.mahalla_given_count || 0) + item.quantity;
+        } else if (channel === 'lavka') {
+          food.lavka_given_count = (food.lavka_given_count || 0) + item.quantity;
+        } else {
+          food.single_sold_count = (food.single_sold_count || 0) + item.quantity;
+        }
+      }
+    }
+  }
+  return updated;
+}

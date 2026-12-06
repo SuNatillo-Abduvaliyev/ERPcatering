@@ -1,0 +1,311 @@
+{
+  "entities": {
+    "Dish": {
+      "title": "Dish",
+      "description": "Catering taomi va uning narx parametrlari",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "portion_size": { "type": "number" },
+        "sale_price": { "type": "number" },
+        "calculated_cost_price": { "type": "number" },
+        "is_active": { "type": "boolean" },
+        "recipe_id": { "type": "string" }
+      },
+      "required": ["id", "name", "sale_price"]
+    },
+    "Recipe": {
+      "title": "Recipe",
+      "description": "Taomning texnologik kartasi va ingredientlar me’yori",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "dish_id": { "type": "string" },
+        "base_portions": { "type": "number" },
+        "preparation_instructions": { "type": "string" }
+      },
+      "required": ["id", "dish_id", "base_portions"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Ombordagi xomashyo va uning joriy qoldig‘i",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "current_stock": { "type": "number" },
+        "unit": { "type": "string" },
+        "min_stock_alert": { "type": "number" },
+        "avg_purchase_price": { "type": "number" },
+        "last_received_at": { "type": "string" },
+        "shelf_life_days": { "type": "number" },
+        "expiry_date": { "type": "string" },
+        "stock_status": { "type": "string" }
+      },
+      "required": ["id", "name", "current_stock", "unit"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Telegram, Instagram yoki korporativ mijoz buyurtmasi",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "order_number": { "type": "string" },
+        "source": { "type": "string" },
+        "status": { "type": "string" },
+        "total_portions": { "type": "number" },
+        "final_amount": { "type": "number" }
+      },
+      "required": ["id", "order_number", "status", "final_amount"]
+    },
+    "GroupOrder": {
+      "title": "GroupOrder",
+      "description": "Telegram guruhlardan tushgan filial buyurtmalari (Osiyo / Ishonchli Taom)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "orderNumber": { "type": "string" },
+        "branch": { "type": "string" },
+        "channel": { "type": "string" },
+        "groupTitle": { "type": "string" },
+        "clientPhone": { "type": "string" },
+        "clientUsername": { "type": "string" },
+        "paymentStatus": { "type": "string" },
+        "paidAmount": { "type": "number" },
+        "totalQuantity": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "isDebt": { "type": "boolean" },
+        "debtAmount": { "type": "number" },
+        "debtNote": { "type": "string" },
+        "debtSettled": { "type": "boolean" },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "orderNumber", "status", "totalAmount"]
+    },
+    "CashTransaction": {
+      "title": "CashTransaction",
+      "description": "Boshqaruv buxgalteriyasi tranzaksiyasi (Savdo, Zakup, Harajat)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "idempotency_key": { "type": "string" },
+        "type": { "type": "string" },
+        "category": { "type": "string" },
+        "branch": { "type": "string" },
+        "amount": { "type": "number" },
+        "payment_method": { "type": "string" },
+        "performed_by": { "type": "string" },
+        "description": { "type": "string" },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "type", "amount", "payment_method", "timestamp"]
+    },
+    "ProductionForecast": {
+      "title": "ProductionForecast",
+      "description": "AI va Oshpaz kunlik ishlab chiqarish prognozi",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "date": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["id", "date", "status"]
+    },
+    "PurchasePlan": {
+      "title": "PurchasePlan",
+      "description": "Bozorlik va xomashyo xarid rejasi",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "date": { "type": "string" },
+        "status": { "type": "string" },
+        "total_estimated_budget": { "type": "number" }
+      },
+      "required": ["id", "date", "status"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "O‘zgarmas tizim harakatlari jurnali",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "module": { "type": "string" },
+        "action": { "type": "string" },
+        "performed_by_name": { "type": "string" },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "module", "action", "timestamp"]
+    },
+    "DailyProductionPlan": {
+      "title": "DailyProductionPlan",
+      "description": "Ertangi/kunlik rejalashtirilgan taomlar va sotilgan qoldiqlar (Bittali, Setli, Suyuq)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "date": { "type": "string" },
+        "total_planned": { "type": "number" },
+        "total_sold": { "type": "number" },
+        "total_revenue": { "type": "number" },
+        "status": { "type": "string" },
+        "created_at": { "type": "string" }
+      },
+      "required": ["id", "date", "total_planned", "status"]
+    },
+    "DailyBOMReport": {
+      "title": "DailyBOMReport",
+      "description": "Sotilgan ovqatlarga qarab sarflangan xomashyo va idishlar tahlili",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "date": { "type": "string" },
+        "total_packaging_used": { "type": "number" },
+        "total_cogs": { "type": "number" },
+        "gross_profit": { "type": "number" }
+      },
+      "required": ["id", "date"]
+    },
+    "BotSetting": {
+      "title": "BotSetting",
+      "description": "Telegram bot guruhlari va filiallar bog‘lanishi sozlamalari",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["id"]
+    },
+    "StaffUser": {
+      "title": "StaffUser",
+      "description": "Menejer va Oshpaz login akkauntlari va ruxsatlari",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string" },
+        "phone": { "type": "string" },
+        "last_login_at": { "type": "string" }
+      },
+      "required": ["id", "email", "role"]
+    },
+    "CustomFinancialCategory": {
+      "title": "CustomFinancialCategory",
+      "description": "Menejer yaratgan qo‘shimcha moliyaviy kirim/chiqim kategoriyasi",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "direction": { "type": "string" },
+        "notes": { "type": "string" },
+        "is_active": { "type": "boolean" },
+        "created_at": { "type": "string" }
+      },
+      "required": ["id", "name", "direction", "is_active"]
+    },
+    "CustomInventoryCategory": {
+      "title": "CustomInventoryCategory",
+      "description": "Menejer yaratgan ombor mahsulotlari kategoriyasi",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "is_active": { "type": "boolean" },
+        "created_at": { "type": "string" }
+      },
+      "required": ["id", "name", "is_active"]
+    },
+    "KitchenUsageReport": {
+      "title": "KitchenUsageReport",
+      "description": "Oshpazning kunlik mahsulot sarfi hisoboti va menejer tasdiqlash oqimi",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "date": { "type": "string" },
+        "status": { "type": "string" },
+        "idempotency_key": { "type": "string" },
+        "is_stock_deducted": { "type": "boolean" },
+        "submitted_by_id": { "type": "string" },
+        "submitted_by_name": { "type": "string" },
+        "manager_comment": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["id", "date", "status", "idempotency_key", "is_stock_deducted"]
+    }
+  },
+  "firestore": {
+    "/staff_users/{userId}": {
+      "schema": { "$ref": "#/entities/StaffUser" },
+      "description": "Menejer va Oshpaz profillari to‘plami"
+    },
+    "/dishes/{dishId}": {
+      "schema": { "$ref": "#/entities/Dish" },
+      "description": "Menyu taomlari to‘plami"
+    },
+    "/recipes/{recipeId}": {
+      "schema": { "$ref": "#/entities/Recipe" },
+      "description": "Texnologik kartalar to‘plami"
+    },
+    "/inventory_items/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Ombor xomashyolari to‘plami"
+    },
+    "/inventory_categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/CustomInventoryCategory" },
+      "description": "Ombor mahsulot kategoriyalari to‘plami"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Korporativ va boshqaruv buyurtmalari to‘plami"
+    },
+    "/group_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/GroupOrder" },
+      "description": "Telegram guruh buyurtmalari to‘plami"
+    },
+    "/cash_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/CashTransaction" },
+      "description": "Boshqaruv buxgalteriyasi (Savdo, Zakup, Harajat) yozuvlari"
+    },
+    "/financial_categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/CustomFinancialCategory" },
+      "description": "Menejer yaratgan moliyaviy kategoriyalar to‘plami"
+    },
+    "/kitchen_usage_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/KitchenUsageReport" },
+      "description": "Oshpazdan menejerga yuboriladigan mahsulot sarfi hisobotlari to‘plami"
+    },
+    "/production_forecasts/{forecastId}": {
+      "schema": { "$ref": "#/entities/ProductionForecast" },
+      "description": "Kunlik AI va Oshpaz prognozlari"
+    },
+    "/purchase_plans/{planId}": {
+      "schema": { "$ref": "#/entities/PurchasePlan" },
+      "description": "Xarid rejalari"
+    },
+    "/daily_production_plans/{planId}": {
+      "schema": { "$ref": "#/entities/DailyProductionPlan" },
+      "description": "Kunlik ishlab chiqarish va sotuv qoldiqlari"
+    },
+    "/daily_bom_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/DailyBOMReport" },
+      "description": "Kunlik sarflangan xomashyo va idishlar tahlili"
+    },
+    "/bot_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/BotSetting" },
+      "description": "Telegram bot guruhlari va filial sozlamalari"
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "O‘zgarmas audit jurnali"
+    },
+    "/test/{testId}": {
+      "schema": { "$ref": "#/entities/Dish" },
+      "description": "Firestore ulanish tekshiruvi"
+    }
+  }
+}

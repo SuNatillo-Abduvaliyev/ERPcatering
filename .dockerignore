@@ -1,0 +1,9 @@
+node_modules/
+dist/
+build/
+.env
+.env.local
+.playwright-cli/
+flutter_app/
+*.log
+.DS_Store

@@ -1,0 +1,6 @@
+{
+  "name": "Catering AI Agent",
+  "description": "Catering va tayyor ovqat ishlab chiqarish biznesi uchun avtomatlashtirilgan AI boshqaruv, ombor nazorati, texnologik kartalar va prognozlash platformasi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

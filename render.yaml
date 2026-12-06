@@ -1,0 +1,24 @@
+# ==============================================================================
+# RENDER.COM 24/7 DEPLOY KONFIGURATSIYASI (Blueprint / render.yaml)
+# ==============================================================================
+# Ushbu fayl GitHub'ga yuklangandan so'ng Render.com da "New -> Blueprint"
+# orqali backend server + Telegram bot + Manager/Oshpaz dashboardini
+# bitta tugma bilan 24/7 ishga tushirish imkonini beradi.
+services:
+  - type: web
+    name: catering-erp-24-7
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: APP_URL
+        sync: false

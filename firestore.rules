@@ -1,0 +1,123 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128;
+    }
+
+    function isBoundedList() {
+      return request.query.limit == null || request.query.limit <= 500;
+    }
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connection testing
+    match /test/{testId} {
+      allow get, create, update, delete: if isValidId(testId);
+      allow list: if false;
+    }
+
+    // Staff Users (Manager and Chef authentication profiles)
+    match /staff_users/{userId} {
+      allow get, create, update, delete: if isValidId(userId);
+      allow list: if isBoundedList();
+    }
+
+    // Dishes (Menu)
+    match /dishes/{dishId} {
+      allow get, create, update, delete: if isValidId(dishId);
+      allow list: if isBoundedList();
+    }
+
+    // Recipes (Tech Cards)
+    match /recipes/{recipeId} {
+      allow get, create, update, delete: if isValidId(recipeId);
+      allow list: if isBoundedList();
+    }
+
+    // Inventory Items
+    match /inventory_items/{itemId} {
+      allow get, create, update, delete: if isValidId(itemId);
+      allow list: if isBoundedList();
+    }
+
+    // Orders (Dashboard / Corporate orders)
+    match /orders/{orderId} {
+      allow get, create, update, delete: if isValidId(orderId);
+      allow list: if isBoundedList();
+    }
+
+    // Group Orders (Telegram group orders)
+    match /group_orders/{orderId} {
+      allow get, create, update, delete: if isValidId(orderId);
+      allow list: if isBoundedList();
+    }
+
+    // Cash Transactions (Savdo, Zakup, Harajat)
+    match /cash_transactions/{txId} {
+      allow get, create, update, delete: if isValidId(txId);
+      allow list: if isBoundedList();
+    }
+
+    // Production Forecasts
+    match /production_forecasts/{forecastId} {
+      allow get, create, update, delete: if isValidId(forecastId);
+      allow list: if isBoundedList();
+    }
+
+    // Purchase Plans
+    match /purchase_plans/{planId} {
+      allow get, create, update, delete: if isValidId(planId);
+      allow list: if isBoundedList();
+    }
+
+    // Daily Production Plans (Bittali, Setli, Suyuq plans and real-time sales)
+    match /daily_production_plans/{planId} {
+      allow get, create, update, delete: if isValidId(planId);
+      allow list: if isBoundedList();
+    }
+
+    // Daily BOM Reports (Usage, Packaging, COGS)
+    match /daily_bom_reports/{reportId} {
+      allow get, create, update, delete: if isValidId(reportId);
+      allow list: if isBoundedList();
+    }
+
+    // Bot Settings (Branch chat mappings)
+    match /bot_settings/{settingId} {
+      allow get, create, update, delete: if isValidId(settingId);
+      allow list: if isBoundedList();
+    }
+
+    // Audit Logs (Immutable Append-Only: create allowed, update/delete forbidden; read allowed)
+    match /audit_logs/{logId} {
+      allow get, create: if isValidId(logId);
+      allow list: if isBoundedList();
+      allow update, delete: if false;
+    }
+
+    // Custom Financial Categories (Menejer kirim/chiqim moddalari)
+    match /financial_categories/{categoryId} {
+      allow get, create, update, delete: if isValidId(categoryId);
+      allow list: if isBoundedList();
+    }
+
+    // Custom Inventory Categories (Ombor mahsulot toifalari)
+    match /inventory_categories/{categoryId} {
+      allow get, create, update, delete: if isValidId(categoryId);
+      allow list: if isBoundedList();
+    }
+
+    // Kitchen Usage Reports (Oshpazdan menejerga mahsulot sarfi hisobotlari)
+    match /kitchen_usage_reports/{reportId} {
+      allow get, create, update, delete: if isValidId(reportId);
+      allow list: if isBoundedList();
+    }
+  }
+}
