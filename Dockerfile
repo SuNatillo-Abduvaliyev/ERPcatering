@@ -17,7 +17,7 @@ WORKDIR /app
 COPY package*.json ./
 
 # Barcha bog'liqliklarni o'rnatish (tsx ishga tushirish uchun devDependencies ham kerak)
-RUN npm ci
+RUN npm install
 
 # Qolgan barcha loyiha fayllarini nusxalash
 COPY . .
