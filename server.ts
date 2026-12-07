@@ -47,6 +47,7 @@ import {
 import {
   parseKollektivMenu,
   applyKollektivMenuToFoods,
+  isKollektivMenuText,
   ParsedDailyMenuResult,
 } from './src/utils/menuParser';
 import {
@@ -67,6 +68,9 @@ import {
   loadPublicAppUrlFromFirestore,
   savePublicAppUrlToFirestore,
   loadInventoryItemsFromFirestore,
+  savePendingTomorrowMenuToFirestore,
+  loadPendingTomorrowMenuFromFirestore,
+  clearPendingTomorrowMenuFromFirestore,
 } from './src/services/foodCalculatorStorage';
 import {
   isTelegramUserAuthorized,
@@ -249,10 +253,90 @@ let pollingLastUpdateId = 0;
 const processedMessageKeys: string[] = [];
 const processedMessageKeySet = new Set<string>();
 
+let activeServerDateKey = getTashkentDateKey();
+
+function getTomorrowTashkentDateKey(): string {
+  return getTashkentDateKey(new Date(Date.now() + 24 * 60 * 60 * 1000));
+}
+
+async function persistTomorrowMenuIfEvening(menuResult: ParsedDailyMenuResult, rawText: string) {
+  const clock = getTashkentClockParts();
+  const isExplicitTomorrow = /\b(?:ertangi|ertaga|завтра)\b/i.test(rawText);
+  if (clock.hour >= 16 || isExplicitTomorrow) {
+    const targetDateKey = getTomorrowTashkentDateKey();
+    await savePendingTomorrowMenuToFirestore({
+      id: 'pending_tomorrow_menu',
+      targetDateKey,
+      sourceDateKey: clock.dateKey,
+      menuResult: { ...menuResult, dateKey: targetDateKey },
+      foodsSnapshot: applyKollektivMenuToFoods(menuResult, []),
+      consumed: false,
+      updated_at: new Date().toISOString(),
+    });
+  }
+}
+
+async function applyPendingTomorrowMenuIfApplicable(targetDateKey: string): Promise<boolean> {
+  const pending = await loadPendingTomorrowMenuFromFirestore();
+  if (!pending || pending.consumed || pending.targetDateKey !== targetDateKey) {
+    return false;
+  }
+  const todaysActiveOrders = groupOrders.filter(
+    (o) => o.status !== 'cancelled' && (!o.createdAt || getTashkentClockParts(new Date(o.createdAt)).dateKey === targetDateKey)
+  );
+  foodItems = reconcileOrdersOntoFoods(
+    applyKollektivMenuToFoods(pending.menuResult, foodItems),
+    todaysActiveOrders
+  );
+  lastKollektivMenu = { ...pending.menuResult, dateKey: targetDateKey };
+  initCounterOutput();
+  await savePendingTomorrowMenuToFirestore({
+    ...pending,
+    consumed: true,
+    updated_at: new Date().toISOString(),
+  });
+  await persistCurrentState();
+  console.log(`✅ [Kollektiv] Kechki kiritilgan menyu ${targetDateKey} ish kuniga avtomatik yuklandi.`);
+  return true;
+}
+
+async function ensureCurrentTashkentDayLoaded() {
+  const currentKey = getTashkentDateKey();
+  if (currentKey === activeServerDateKey) return;
+
+  console.log(`🗓️ [Sana almashdi] ${activeServerDateKey} ➔ ${currentKey} (Asia/Tashkent)`);
+  activeServerDateKey = currentKey;
+
+  const storedToday = await loadStateFromFirestore(currentKey);
+  if (storedToday && Array.isArray(storedToday.foods) && storedToday.foods.length > 0) {
+    foodItems = storedToday.foods;
+    groupOrders = Array.isArray(storedToday.group_orders) ? storedToday.group_orders : [];
+    lastKollektivMenu = storedToday.last_kollektiv_menu ?? null;
+    branchTransfers = Array.isArray(storedToday.branch_transfers) ? storedToday.branch_transfers : [];
+    counterLogs = Array.isArray(storedToday.counter_logs) ? storedToday.counter_logs : [];
+    initCounterOutput();
+    return;
+  }
+
+  // New day starting cleanly
+  groupOrders = [];
+  branchTransfers = [];
+  counterLogs = [];
+  lavkaGroups = [];
+  const loadedPending = await applyPendingTomorrowMenuIfApplicable(currentKey);
+  if (!loadedPending) {
+    foodItems = [];
+    lastKollektivMenu = null;
+    initCounterOutput();
+    await persistCurrentState();
+  }
+}
+
 async function hydrateStateFromFirestore() {
   try {
     await testFirestoreConnection();
     const todayKey = getTashkentDateKey();
+    activeServerDateKey = todayKey;
 
     // Telegram guruh-filial xaritasini, polling kursorini, ruxsatlar ro'yxatini, ombor va eslatma kalitlarini yuklaymiz
     const [
@@ -296,6 +380,11 @@ async function hydrateStateFromFirestore() {
     }
 
     const stored = await loadStateFromFirestore(todayKey);
+    const hasMenuFoods = Boolean(
+      stored &&
+        Array.isArray(stored.foods) &&
+        stored.foods.some((f) => calculateTotalCooked(f) > 0)
+    );
     if (stored) {
       if (Array.isArray(stored.foods)) {
         foodItems = stored.foods;
@@ -313,10 +402,16 @@ async function hydrateStateFromFirestore() {
         counterLogs = stored.counter_logs;
       }
       initCounterOutput();
+      if (!hasMenuFoods) {
+        await applyPendingTomorrowMenuIfApplicable(todayKey);
+      }
       console.log(`✅ [Firestore] Barcha taomlar, buyurtmalar va polling holati (offset=${pollingLastUpdateId}) yuklandi.`);
     } else {
-      await persistCurrentState();
-      console.log('ℹ️ [Firestore] Bugungi toza ish kuni (0 ta demo data) Firestore bazasiga yozildi.');
+      const loadedPending = await applyPendingTomorrowMenuIfApplicable(todayKey);
+      if (!loadedPending) {
+        await persistCurrentState();
+        console.log('ℹ️ [Firestore] Bugungi toza ish kuni (0 ta demo data) Firestore bazasiga yozildi.');
+      }
     }
   } catch (err: any) {
     console.warn('[Firestore] hydrateState ogohlantirish:', err.message);
@@ -445,8 +540,11 @@ async function resetAllErpDataAndFirestore() {
   planWrittenOffAt = undefined;
   aiReminderSentKeys.clear();
   initCounterOutput();
-  const wipeResult = await clearAllFirestoreCollections();
-  await saveReminderSentKeysToFirestore([]);
+  const [wipeResult] = await Promise.all([
+    clearAllFirestoreCollections(),
+    clearPendingTomorrowMenuFromFirestore(),
+    saveReminderSentKeysToFirestore([]),
+  ]);
   await persistCurrentState();
   return wipeResult;
 }
@@ -946,15 +1044,8 @@ async function processAdminConversationalMessage(
     };
   }
 
-  // 0.0 Kollektiv Daily Menu Detection (masalan: "Setli", "Bitali/Bittali", "Itogo", "Suyiq/Sho'rva")
-  const hasKollektivSectionSet = /(?:^|\n)\s*(?:setli|сетли)\s*:?\s*(?:\n|$)/i.test(trimmed);
-  const hasKollektivSectionBit = /(?:^|\n)\s*(?:bittali|bitali|биттали|битали)\s*:?\s*(?:\n|$)/i.test(trimmed);
-  const hasKollektivItogo = /(?:^|\n)\s*(?:itogo|итого|итог|jami)\s*:?\s*(?:\n|$)/i.test(trimmed);
-  if (
-    (hasKollektivSectionSet && hasKollektivSectionBit) ||
-    ((hasKollektivSectionSet || hasKollektivSectionBit) &&
-      (hasKollektivItogo || lower.includes('suyiq') || lower.includes('suyuq') || lower.includes('сую') || lower.includes('шурва')))
-  ) {
+  // 0.0 Kollektiv Daily Menu Detection (masalan: "Setli", "Bitali/Bittali", "Itogo", "Suyiq/Sho'rva", yoki bitta bo'limli menyu)
+  if (isKollektivMenuText(trimmed)) {
     const menuResult = parseKollektivMenu(trimmed);
     if (menuResult.success) {
       const todayTashkentKey = getTashkentClockParts().dateKey;
@@ -968,6 +1059,7 @@ async function processAdminConversationalMessage(
       lastKollektivMenu = menuResult;
       initCounterOutput();
       await persistCurrentState();
+      await persistTomorrowMenuIfEvening(menuResult, trimmed);
       return {
         replyText: menuResult.summaryText,
         keyboardMarkup: getFoodCalculatorKeyboardMarkup(isGroup),
@@ -1341,17 +1433,26 @@ async function processAdminConversationalMessage(
   }
 
   // 4.2 Clear All Demo Data command (wipes memory + Firestore)
-  if (cleanLower === '/tozalash' || cleanLower === '/cleardata' || cleanLower === 'tozalash') {
-    await resetAllErpDataAndFirestore();
+  if (
+    cleanLower === '/tozalash' ||
+    cleanLower === '/tozala' ||
+    cleanLower === '/cleardata' ||
+    cleanLower === '/clear' ||
+    cleanLower === '/reset' ||
+    cleanLower === 'tozalash' ||
+    cleanLower === 'tozala'
+  ) {
+    const wipeRes = await resetAllErpDataAndFirestore();
 
     return {
       replyText:
-        `🧹 <b>Barcha ma’lumotlar Firebase’dan to‘liq tozalandi!</b>\n\n` +
+        `🧹 <b>Barcha ma’lumotlar Firebase va serverdan to‘liq tozalandi!</b>\n\n` +
+        `• O‘chirilgan baza yozuvlari: <b>${wipeRes.deletedCount} ta</b>\n` +
         `• Taomlar menyusi: <b>0 ta (toza)</b>\n` +
         `• Buyurtmalar ro‘yxati: <b>0 ta</b>\n` +
         `• Sotilgan porsiyalar: <b>0 ta</b>\n` +
         `• Filiallarga berilganlar: <b>0 ta</b>\n` +
-        `• Kassa/Moliya demo yozuvlari: <b>0 so‘m</b>\n\n` +
+        `• Kassa/Moliya yozuvlari: <b>0 so‘m</b>\n\n` +
         `<i>Tizim 100% toza holatda! Kollektiv menyusini yuboring yoki yangi zakaz kiriting.</i>`,
       keyboardMarkup: getFoodCalculatorKeyboardMarkup(isGroup),
     };
@@ -1499,6 +1600,8 @@ async function processAdminConversationalMessage(
 
 // 1. Get complete Food Calculator State (supports ?date=YYYY-MM-DD Calendar history + Lavka 7-day history)
 app.get('/api/food-calculator/state', async (req, res) => {
+  await hydrationPromise;
+  await ensureCurrentTashkentDayLoaded();
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   const todayKey = getTashkentDateKey();
   const reqDate =
@@ -1541,7 +1644,9 @@ app.get('/api/food-calculator/state', async (req, res) => {
 });
 
 // 1.0 Kollektiv Daily Menu Intake (Admin Setup)
-app.post('/api/food-calculator/kollektiv-menu', (req, res) => {
+app.post('/api/food-calculator/kollektiv-menu', async (req, res) => {
+  await hydrationPromise;
+  await ensureCurrentTashkentDayLoaded();
   const { rawText } = req.body;
   if (!rawText || typeof rawText !== 'string') {
     return res.status(400).json({ success: false, error: 'Menyu matni kiritilmadi' });
@@ -1562,7 +1667,8 @@ app.post('/api/food-calculator/kollektiv-menu', (req, res) => {
   );
   lastKollektivMenu = menuResult;
   initCounterOutput();
-  persistCurrentState();
+  await persistCurrentState();
+  await persistTomorrowMenuIfEvening(menuResult, rawText);
 
   return res.json({
     success: true,
@@ -1588,6 +1694,8 @@ app.post('/api/food-calculator/trigger-evening-reminder', async (_req, res) => {
 
 // 1.1 Parse Order from Raw Text (Simulator & Manual Admin Intake)
 app.post('/api/food-calculator/parse-order', async (req, res) => {
+  await hydrationPromise;
+  await ensureCurrentTashkentDayLoaded();
   const { rawText } = req.body;
   if (!rawText || typeof rawText !== 'string') {
     return res.status(400).json({ success: false, error: 'Matn kiritilmadi' });
@@ -2130,6 +2238,7 @@ app.post('/api/food-calculator/edit-count-log', (req, res) => {
 
 // 7. Reset Food Calculator / Clear ALL Demo Data (Memory + Firestore)
 app.post(['/api/food-calculator/reset', '/api/food-calculator/clear-demo-data', '/api/food-calculator/wipe-firestore'], async (_req, res) => {
+  await hydrationPromise;
   const wipeResult = await resetAllErpDataAndFirestore();
   return res.json({
     success: true,
@@ -2979,25 +3088,30 @@ async function pollTelegramUpdates() {
             console.log(
               `Telegram ${isEditedMessage ? 'EDIT ' : ''}xabar keldi (${chatType} "${chatTitle}" @${incomingMsg.from?.username || senderName}): ${rawText}`
             );
-            const result = await processAdminConversationalMessage(
-              senderName,
-              rawText,
-              isGroup,
-              chatId,
-              chatTitle,
-              telegramMessageKey,
-              isEditedMessage,
-              {
-                id: incomingMsg.from?.id,
-                username: incomingMsg.from?.username,
-                repliedFrom: incomingMsg.reply_to_message?.from || incomingMsg.reply_to_message?.forward_from || null,
+            try {
+              await ensureCurrentTashkentDayLoaded();
+              const result = await processAdminConversationalMessage(
+                senderName,
+                rawText,
+                isGroup,
+                chatId,
+                chatTitle,
+                telegramMessageKey,
+                isEditedMessage,
+                {
+                  id: incomingMsg.from?.id,
+                  username: incomingMsg.from?.username,
+                  repliedFrom: incomingMsg.reply_to_message?.from || incomingMsg.reply_to_message?.forward_from || null,
+                }
+              );
+              if (result?.reactionEmoji && isGroup && messageId) {
+                await setTelegramMessageReaction(chatId, messageId, result.reactionEmoji);
               }
-            );
-            if (result?.reactionEmoji && isGroup && messageId) {
-              await setTelegramMessageReaction(chatId, messageId, result.reactionEmoji);
-            }
-            if (result && result.replyText) {
-              await sendTelegramMessage(chatId, result.replyText, result.keyboardMarkup, isGroup ? messageId : undefined, messageThreadId);
+              if (result && result.replyText) {
+                await sendTelegramMessage(chatId, result.replyText, result.keyboardMarkup, isGroup ? messageId : undefined, messageThreadId);
+              }
+            } catch (msgErr: any) {
+              console.error('❌ [Telegram] Xabarni qayta ishlashda xatolik:', msgErr?.message || msgErr);
             }
           } else if (
             incomingMsg &&

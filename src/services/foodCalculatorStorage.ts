@@ -302,6 +302,48 @@ export async function saveTelegramPollingStateToFirestore(
   }
 }
 
+export interface PendingTomorrowMenuRecord {
+  id: 'pending_tomorrow_menu';
+  targetDateKey: string;
+  sourceDateKey: string;
+  menuResult: ParsedDailyMenuResult;
+  foodsSnapshot: FoodCalculatorItem[];
+  consumed: boolean;
+  updated_at: string;
+}
+
+export async function savePendingTomorrowMenuToFirestore(record: PendingTomorrowMenuRecord): Promise<boolean> {
+  try {
+    await setDoc(doc(db, 'bot_settings', 'pending_tomorrow_menu'), cleanData(record), { merge: true });
+    return true;
+  } catch (err: any) {
+    console.warn('[Firestore] savePendingTomorrowMenu ogohlantirish:', err.message);
+    return false;
+  }
+}
+
+export async function loadPendingTomorrowMenuFromFirestore(): Promise<PendingTomorrowMenuRecord | null> {
+  try {
+    const snap = await getDoc(doc(db, 'bot_settings', 'pending_tomorrow_menu'));
+    if (snap.exists()) {
+      return snap.data() as PendingTomorrowMenuRecord;
+    }
+    return null;
+  } catch (err: any) {
+    console.warn('[Firestore] loadPendingTomorrowMenu ogohlantirish:', err.message);
+    return null;
+  }
+}
+
+export async function clearPendingTomorrowMenuFromFirestore(): Promise<boolean> {
+  try {
+    await deleteDoc(doc(db, 'bot_settings', 'pending_tomorrow_menu'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Barcha demo va eski kolleksiyalarni Firestore'dan tozalash (0 ga tushirish)
  */
@@ -313,7 +355,6 @@ export async function clearAllFirestoreCollections(): Promise<{ deletedCount: nu
     'recipes',
     'inventory_items',
     'cash_transactions',
-    'audit_logs',
     'daily_production_plans',
     'daily_bom_reports',
     'production_forecasts',
@@ -325,23 +366,27 @@ export async function clearAllFirestoreCollections(): Promise<{ deletedCount: nu
 
   let deletedCount = 0;
 
-  for (const colName of collectionsToClear) {
-    try {
-      const snap = await getDocs(collection(db, colName));
-      if (snap.empty) continue;
-      for (let i = 0; i < snap.docs.length; i += 400) {
-        const batch = writeBatch(db);
-        const chunk = snap.docs.slice(i, i + 400);
-        for (const d of chunk) {
-          batch.delete(doc(db, colName, d.id));
+  await Promise.all(
+    collectionsToClear.map(async (colName) => {
+      try {
+        const snap = await getDocs(collection(db, colName));
+        if (snap.empty) return;
+        for (let i = 0; i < snap.docs.length; i += 400) {
+          const batch = writeBatch(db);
+          const chunk = snap.docs.slice(i, i + 400);
+          for (const d of chunk) {
+            batch.delete(doc(db, colName, d.id));
+          }
+          await batch.commit();
+          deletedCount += chunk.length;
         }
-        await batch.commit();
-        deletedCount += chunk.length;
+      } catch (err: any) {
+        console.warn(`[Firestore] ${colName} tozalashda ogohlantirish:`, err.message);
       }
-    } catch (err: any) {
-      console.warn(`[Firestore] ${colName} tozalashda ogohlantirish:`, err.message);
-    }
-  }
+    })
+  );
+
+  await clearPendingTomorrowMenuFromFirestore();
 
   try {
     const nowMs = Date.now();

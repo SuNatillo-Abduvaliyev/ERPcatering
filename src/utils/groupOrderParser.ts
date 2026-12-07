@@ -92,7 +92,7 @@ const DISH_ALIASES: Record<string, string[]> = {
   food_kotlet: ['kotlet', 'котлет', 'katlet', 'котлеты'],
   food_jarkop: ['jarkop', 'жаркоп', 'jarkob', 'жаркоб', 'jarkop go‘sht'],
   food_manti: ['manti', 'манти', 'mantiya', 'манты'],
-  food_shurva: ['shorva', "sho'rva", 'sho‘rva', 'shurva', 'suyuq', 'шорва', 'шўрва', 'суюк', 'суйик'],
+  food_shurva: ['shorva', "sho'rva", 'sho‘rva', 'shurva', 'suyuq', 'suyiq', 'suyuk', 'suyik', 'шорва', 'шўрва', 'суюк', 'суйик'],
   food_osh: ['osh', 'palov', 'plov', 'ош', 'плов', 'палов'],
   food_langet: ['langet', 'лангет'],
   food_tok: ['tok', 'dolma', 'ток', 'долма'],
@@ -104,12 +104,38 @@ const DISH_ALIASES: Record<string, string[]> = {
   food_balero: ['kurisa baliro', 'kuritsa balero', 'balero', 'baliro', 'балеро', 'курица балеро'],
   food_moshkichiri: ['mowkichiri', 'moshkichiri', 'mochkichiri', 'mochkra', 'mosh', 'мошкичири', 'мош'],
   food_teftel: ['teftel', 'тефтель', 'тефтели'],
+  food_gosht_say: [
+    "go'sht say",
+    'go‘sht say',
+    'gosht say',
+    'goshtsay',
+    'gowtsay',
+    'gushtsay',
+    'gushtsa',
+    'gowsay',
+    'гушт сай',
+    'гуштсай',
+    'гўшт сай',
+  ],
   food_say: ['say', 'sai', 'сай'],
   food_nagets: ['нагетс', 'наггетс', 'наггетсы', 'нагет', 'nagets', 'naggets', 'naget', 'nuggets'],
   food_kuritsa_gribami: ['курица с грибами', 'курица с гриб', 'kuritsa s gribami', 'tovuq qo‘ziqorin', "tovuq qo'ziqorin"],
-  food_krilishki: ['крылышки', 'крилишки', 'krilishki', 'krylishki', 'qanotcha'],
-  food_bifshteks: ['бифштекс', 'bifshteks', 'bifstek'],
+  food_krilishki: [
+    'крылышки',
+    'крилишки',
+    'крилишк',
+    'крылышк',
+    'krilishki',
+    'kirilishki',
+    'kiriliwka',
+    'kriliwka',
+    'krylishki',
+    'qanotcha',
+    'qanot',
+  ],
+  food_bifshteks: ['бифштекс', 'бифштек', 'bifshteks', 'bifstek', 'bifwteks', 'bifwtek', 'biwteks', 'bish', 'biw'],
   food_kievskiy: ['киевский', 'киевская', 'киеский', 'kveskiy', 'kievskiy', 'kiyevskiy', 'kveski'],
+  food_perzola: ['перзола', 'перзол', 'perzola', 'parzola', 'перцола', 'пирзола'],
 };
 
 /**
@@ -220,30 +246,38 @@ const CANONICAL_FOOD_META: Record<string, { name: string; bitaliOnly: boolean }>
   food_balero: { name: 'Kuritsa Balero', bitaliOnly: false },
   food_moshkichiri: { name: 'Moshkichiri', bitaliOnly: false },
   food_teftel: { name: 'Teftel', bitaliOnly: false },
+  food_gosht_say: { name: 'Go‘sht Say', bitaliOnly: false },
   food_say: { name: 'Say', bitaliOnly: false },
   food_nagets: { name: 'Нагетс', bitaliOnly: false },
   food_kuritsa_gribami: { name: 'Курица с грибами', bitaliOnly: false },
   food_krilishki: { name: 'Крылышки', bitaliOnly: false },
   food_bifshteks: { name: 'Бифштекс', bitaliOnly: false },
   food_kievskiy: { name: 'Киевский котлет', bitaliOnly: false },
+  food_perzola: { name: 'Перзола (Perzola)', bitaliOnly: false },
 };
 
 function resolveCanonicalFoodId(query: string): string | null {
   const q = query.toLowerCase().trim();
+  const candidates: Array<{ foodId: string; aliasLen: number }> = [];
   for (const [foodId, aliases] of Object.entries(DISH_ALIASES)) {
     for (const alias of aliases) {
-      if (q === alias || q.includes(alias) || (q.length >= 3 && alias.includes(q))) {
-        return foodId;
+      const matched =
+        alias.length <= 4
+          ? containsWholeWordOrPhrase(q, alias) || q === alias
+          : q === alias || q.includes(alias) || (q.length >= 4 && alias.includes(q));
+      if (matched) {
+        candidates.push({ foodId, aliasLen: alias.length });
       }
     }
   }
-  return null;
+  candidates.sort((a, b) => b.aliasLen - a.aliasLen);
+  return candidates[0]?.foodId || null;
 }
 
 function cleanLavkaGroupTitle(rawAfterMatch: string): string {
-  // Remove emojis, trailing single-letter courier markers (like "✅a", "✅B"), punctuation, container hints
+  // Remove emojis, flags, trailing single-letter courier markers (like "✅a", "✅B"), punctuation, container hints
   let cleaned = rawAfterMatch
-    .replace(/[\u{1F300}-\u{1F9FF}❤️✅✔️🙅‍♀🙅‍♂️]/gu, ' ')
+    .replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u200D\uFE0F❤️✅✔️🙅‍♀️🙅‍♂️]/gu, ' ')
     .replace(/\(\s*(?:lavka|лавка|chakk?a\s*savdo|mahalla|bitali\s*idishda|bittali\s*idishda|setli\s*idishda)\s*\)/gi, ' ')
     .replace(/\b(?:lavka|лавка)\b/gi, ' ')
     .replace(/[:#\-_]/g, ' ')
@@ -310,10 +344,10 @@ export function parseRawGroupOrderMessage(
     if (orderMatch && !orderNumber) {
       orderNumber = `Zakaz #${orderMatch[1]}`;
       const afterMatch = line
-        .replace(/❤️/g, '')
+        .replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u200D\uFE0F❤️✅✔️🙅‍♀️🙅‍♂️]/gu, ' ')
         .replace(orderMatch[0], '')
         .replace(/\(\s*(?:lavka|лавка|chakk?a\s*savdo|mahalla)\s*\)/gi, '')
-        .replace(/[#:\-_✅]/g, ' ')
+        .replace(/[#:\-_]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
       if (afterMatch.length > 0) {
@@ -398,7 +432,7 @@ export function parseRawGroupOrderMessage(
     // 5. Check for Dish and Quantity (e.g. "Jarkop 3", "Osh 2", "Кфс х1", "1 та лангет", "Shorva 1🍲")
     const cleanLine = strippedContainerLine
       .replace(/@[a-zA-Z0-9_]{3,32}/g, ' ')
-      .replace(/[\u{1F300}-\u{1F9FF}❤️✅✔️🙅‍♀🙅‍♂️]/gu, ' ')
+      .replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u200D\uFE0F❤️✅✔️🙅‍♀️🙅‍♂️]/gu, ' ')
       .replace(/\s+/g, ' ')
       .trim();
     if (!cleanLine) continue;
@@ -589,16 +623,36 @@ export function matchFoodItem(
   if (q.includes('курица с гриб') || q.includes('grib') || q.includes('qo‘ziqorin') || q.includes("qo'ziqorin")) {
     return foods.find((f) => f.id === 'food_kuritsa_gribami') || null;
   }
+  if (q.includes('перзол') || q.includes('perzol') || q.includes('parzol') || q.includes('перцол') || q.includes('пирзол')) {
+    return foods.find((f) => f.id === 'food_perzola') || null;
+  }
   if (q.includes('нагет') || q.includes('наггет') || q.includes('naget') || q.includes('nugget')) {
     return foods.find((f) => f.id === 'food_nagets') || null;
   }
-  if (q.includes('крылыш') || q.includes('крилиш') || q.includes('krilish') || q.includes('kryl')) {
+  if (
+    q.includes('крылыш') ||
+    q.includes('крилиш') ||
+    q.includes('krilish') ||
+    q.includes('kirilish') ||
+    q.includes('kriliw') ||
+    q.includes('kiriliw') ||
+    q.includes('kryl') ||
+    containsWholeWordOrPhrase(q, 'qanot')
+  ) {
     return foods.find((f) => f.id === 'food_krilishki') || null;
   }
-  if (q.includes('бифштек') || q.includes('bifshtek') || q.includes('bifstek')) {
+  if (
+    q.includes('бифштек') ||
+    q.includes('bifshtek') ||
+    q.includes('bifstek') ||
+    q.includes('bifwtek') ||
+    q.includes('biwtek') ||
+    containsWholeWordOrPhrase(q, 'bish') ||
+    containsWholeWordOrPhrase(q, 'biw')
+  ) {
     return foods.find((f) => f.id === 'food_bifshteks') || null;
   }
-  if (q.includes('jarkop') || q.includes('жаркоп') || q.includes('jarkob')) {
+  if (q.includes('jarkop') || q.includes('жаркоп') || q.includes('жаркоб') || q.includes('jarkob')) {
     return foods.find((f) => f.id === 'food_jarkop') || null;
   }
   if (q.includes('kotlet') || q.includes('котлет')) {
@@ -610,7 +664,7 @@ export function matchFoodItem(
   if (q.includes('kavob') || q.includes('kabob') || q.includes('qozon')) {
     return foods.find((f) => f.id === 'food_qozon_kabob') || null;
   }
-  if (q.includes('shorva') || q.includes('shurva') || q.includes('sho‘rva') || q.includes("sho'rva") || q.includes('suyuq') || q.includes('суюк') || q.includes('суйик')) {
+  if (q.includes('shorva') || q.includes('shurva') || q.includes('sho‘rva') || q.includes("sho'rva") || q.includes('suyuq') || q.includes('suyiq') || q.includes('suyuk') || q.includes('suyik') || q.includes('суюк') || q.includes('суйик')) {
     return foods.find((f) => f.id === 'food_shurva') || null;
   }
   if (q.includes('manti') || q.includes('манти')) {
@@ -631,7 +685,7 @@ export function matchFoodItem(
   if (q.includes('halim') || q.includes('xalim') || q.includes('халим')) {
     return foods.find((f) => f.id === 'food_halim') || null;
   }
-  if (q.includes('spagetti') || q.includes('makaron') || q.includes('макарон')) {
+  if (q.includes('spagetti') || q.includes('spaghetti') || q.includes('makaron') || q.includes('макарон')) {
     return foods.find((f) => f.id === 'food_spagetti') || null;
   }
   if (q.includes('lagmon') || q.includes('лагмон') || q.includes('лағмон') || q.includes('lamon') || q.includes('лагман')) {
@@ -649,8 +703,29 @@ export function matchFoodItem(
   if (q.includes('teftel') || q.includes('тефтел')) {
     return foods.find((f) => f.id === 'food_teftel') || null;
   }
+  if (
+    q.includes('gowtsay') ||
+    q.includes('goshtsay') ||
+    q.includes('gushtsay') ||
+    q.includes('gushtsa') ||
+    q.includes("go'sht say") ||
+    q.includes('go‘sht say') ||
+    q.includes('gosht say') ||
+    q.includes('гуштсай') ||
+    q.includes('гушт сай')
+  ) {
+    return (
+      foods.find((f) => f.id === 'food_gosht_say' || normalizeFoodName(f.food_name) === 'Go‘sht Say') ||
+      foods.find((f) => f.id === 'food_say' || normalizeFoodName(f.food_name) === 'Say') ||
+      null
+    );
+  }
   if (containsWholeWordOrPhrase(q, 'say') || containsWholeWordOrPhrase(q, 'sai') || containsWholeWordOrPhrase(q, 'сай')) {
-    return foods.find((f) => f.id === 'food_say') || null;
+    return (
+      foods.find((f) => f.id === 'food_say' || normalizeFoodName(f.food_name) === 'Say') ||
+      foods.find((f) => f.id === 'food_gosht_say' || normalizeFoodName(f.food_name) === 'Go‘sht Say') ||
+      null
+    );
   }
 
   return null;

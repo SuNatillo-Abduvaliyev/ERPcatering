@@ -47,37 +47,27 @@ class AuthService {
   }
 
   private loadSession() {
-    const def = PRESET_STAFF[0];
-    const fallbackProfile: UserProfile = {
-      id: def.id,
-      name: def.name,
-      email: def.email,
-      role: def.role,
-      phone: def.phone,
-    };
-
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored) {
-        this.currentUser = JSON.parse(stored);
-      } else {
-        this.currentUser = fallbackProfile;
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.currentUser));
+        const parsed = JSON.parse(stored);
+        if (parsed && typeof parsed.id === 'string' && typeof parsed.role === 'string') {
+          this.currentUser = parsed as UserProfile;
+          return;
+        }
       }
+      this.currentUser = null;
     } catch {
-      this.currentUser = fallbackProfile;
+      this.currentUser = null;
     }
   }
 
-  public getCurrentUser(): UserProfile {
-    if (!this.currentUser) {
-      this.loadSession();
-    }
-    return this.currentUser!;
+  public getCurrentUser(): UserProfile | null {
+    return this.currentUser;
   }
 
-  public getCurrentRole(): UserRole {
-    return this.currentUser?.role || 'manager';
+  public getCurrentRole(): UserRole | null {
+    return this.currentUser?.role || null;
   }
 
   public onAuthChange(callback: (user: UserProfile | null) => void): () => void {

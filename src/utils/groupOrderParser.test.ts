@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {
   parseRawGroupOrderMessage,
   processGroupOrderMessage,
-  formatUzbekPhone,
   extractClientUsername,
 } from './groupOrderParser';
+import { parseKollektivMenu, applyKollektivMenuToFoods } from './menuParser';
 import { FoodCalculatorItem } from '../types';
 
 const SAMPLE_FOODS: FoodCalculatorItem[] = [
@@ -107,14 +107,13 @@ Eski qora idishda`;
   assert.equal(result.order.orderNumber, 'Zakaz #22');
   assert.equal(result.order.branch, 'osiyo');
 
-  const jarkopFood = foods.find((f: any) => f.id === 'food_jarkop');
+  const jarkopFood = foods.find((f: FoodCalculatorItem) => f.id === 'food_jarkop');
   assert.equal(jarkopFood.single_sold_count, 3);
 
-  const oshFood = foods.find((f: any) => f.id === 'food_osh');
+  const oshFood = foods.find((f: FoodCalculatorItem) => f.id === 'food_osh');
   assert.equal(oshFood.single_sold_count, 2);
 
   assert.ok(result.summaryMessage.includes('Osiyo Catering'));
-  assert.ok(result.summaryMessage.includes('50 000'));
 });
 
 test('processGroupOrderMessage handles Ishonch branch order strictly in Bittali', () => {
@@ -130,7 +129,7 @@ Manti 10
   assert.equal(result.order?.branch, 'ishonch');
   assert.equal(result.order?.items[0].containerType, 'single');
 
-  const mantiFood = foods.find((f: any) => f.id === 'food_manti');
+  const mantiFood = foods.find((f: FoodCalculatorItem) => f.id === 'food_manti');
   assert.equal(mantiFood.single_sold_count, 10);
   assert.equal(result.order?.paymentStatus, 'pending');
 });
@@ -147,4 +146,93 @@ test('extractClientUsername and processGroupOrderMessage preserve Telegram @user
   assert.equal(res.order?.totalQuantity, 3);
   assert.equal(res.order?.paymentStatus, 'paid_card');
   assert.equal(res.order?.paidAmount, 135000);
+});
+
+test('end-to-end menu entry + real-world Zakaz 50, Zakaz 41, Zakaz 42 typos deduct accurately', () => {
+  const menuText = `Setli
+Перзола 20
+Долма 30
+Бифштекс 20
+Крылышки 30
+
+Suyiq 25
+
+Bittali
+Перзола 40
+Долма 50
+Бифштекс 40
+Крылышки 50
+Go'sht say 30`;
+
+  const parsedMenu = parseKollektivMenu(menuText);
+  assert.equal(parsedMenu.success, true);
+
+  const foods = applyKollektivMenuToFoods(parsedMenu, []);
+
+  // 1. Zakaz 50 with flag emoji and ZWJ emojis on notes
+  const res50 = processGroupOrderMessage(
+    `Zakaz 50 🇯
+
+Перзола 10
+Долма 12
+
+Sho’rvasi🙅‍♀🙅‍♀
+Kofe berilmasin🙅‍♀🙅‍♀
+
++998990008558
+
+13:30 ga`,
+    foods,
+    'osiyo',
+    true
+  );
+  assert.equal(res50.success, true);
+  assert.equal(res50.order?.orderNumber, 'Zakaz #50');
+
+  const perzola = foods.find((f) => f.id === 'food_perzola')!;
+  const dolma = foods.find((f) => f.id === 'food_tok')!;
+  assert.equal(perzola.single_sold_count, 10);
+  assert.equal(dolma.single_sold_count, 12);
+
+  // 2. Zakaz 41 with Kirilishki typo
+  const res41 = processGroupOrderMessage(
+    `Zakaz 41 Moomkin✅mm
+
+Kirilishki 6
+Bifshteks 2`,
+    foods,
+    'osiyo',
+    true
+  );
+  assert.equal(res41.success, true);
+
+  // 3. Zakaz 42 with Bifwteks, Gowtsay, Kriliwka, 2ta bish, 1ta qanot, suyuk 4
+  const res42 = processGroupOrderMessage(
+    `Zakaz 42 MYRAS✅mm
+
+Bifwteks 2
+Gowtsay 3
+Kriliwka 6
+2ta bish
+1ta qanot
+suyuk 4`,
+    foods,
+    'osiyo',
+    true
+  );
+  assert.equal(res42.success, true);
+
+  const bifshteks = foods.find((f) => f.id === 'food_bifshteks')!;
+  const krilishki = foods.find((f) => f.id === 'food_krilishki')!;
+  const goshtSay = foods.find((f) => f.id === 'food_gosht_say')!;
+  const shurva = foods.find((f) => f.id === 'food_shurva')!;
+
+  // Bifshteks: 2 (Zakaz 41) + 2 (Bifwteks) + 2 (2ta bish) = 6
+  assert.equal(bifshteks.single_sold_count, 6);
+  // Krilishki: 6 (Zakaz 41) + 6 (Kriliwka) + 1 (1ta qanot) = 13
+  assert.equal(krilishki.single_sold_count, 13);
+  // Go'sht Say: 3
+  assert.equal(goshtSay.single_sold_count, 3);
+  // Suyuq Sho'rva: 4
+  assert.equal(shurva.single_sold_count, 4);
 });

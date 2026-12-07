@@ -33,6 +33,7 @@ import { AuditLogView } from './components/views/AuditLogView';
 import { TelegramMiniAppView } from './components/views/TelegramMiniAppView';
 import { DailyBOMReportView } from './components/views/DailyBOMReportView';
 import { ChefKitchenView } from './components/views/ChefKitchenView';
+import { LoginView } from './components/views/LoginView';
 import { NewOrderModal } from './components/modals/NewOrderModal';
 import { StockTransactionModal } from './components/modals/StockTransactionModal';
 import {
@@ -40,6 +41,11 @@ import {
   calculateDishPortionCost,
   formatMeasurementUnit,
 } from './utils/calculator';
+import {
+  canRoleAccessView,
+  getDefaultViewForRole,
+  resolveSafeViewForRole,
+} from './utils/roleAccess';
 import { testFirestoreConnection } from './firebase/config';
 import { firebaseService } from './services/firebaseService';
 import { saveGroupOrderPaymentStatusToFirestore } from './services/foodCalculatorStorage';
@@ -54,9 +60,9 @@ import { authService } from './services/authService';
 export default function App() {
   // Foydalanuvchi profili, joriy roli va aktiv sahifa holati
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => authService.getCurrentUser());
-  const [currentRole, setCurrentRole] = useState<UserRole>(() => authService.getCurrentRole());
+  const currentRole: UserRole = currentUser?.role || 'head_chef';
   const [currentView, setCurrentView] = useState<NavView>(() =>
-    authService.getCurrentRole() === 'head_chef' ? 'chef_kitchen' : 'dashboard'
+    getDefaultViewForRole(authService.getCurrentRole())
   );
 
   // Ilovaning 100% Firestore'ga ulangan toza holati (hech qanday demo ma'lumotsiz)
@@ -93,9 +99,9 @@ export default function App() {
     (window.location.pathname.startsWith('/miniapp') ||
       window.location.hash === '#miniapp');
 
-  // Real-time synchronization with Cloud Firestore across all ERP collections
+  // Real-time synchronization with Cloud Firestore across all ERP collections (only after login)
   useEffect(() => {
-    if (isStandaloneMiniApp) return;
+    if (isStandaloneMiniApp || !currentUser) return;
 
     testFirestoreConnection();
     const todayKey = getTashkentDateKey();
@@ -151,31 +157,49 @@ export default function App() {
       unsubForecast();
       unsubPurchase();
     };
-  }, [isStandaloneMiniApp]);
+  }, [isStandaloneMiniApp, currentUser?.id]);
 
   if (isStandaloneMiniApp) {
     return <TelegramMiniAppView isStandalone={true} />;
   }
 
-  const activeUser: UserProfile = currentUser || {
-    id: 'staff_manager_01',
-    name: 'Menejer',
-    email: 'manager@osiyocatering.uz',
-    role: currentRole,
-    phone: '',
+  const handleLoginSuccess = (user: UserProfile) => {
+    setCurrentUser(user);
+    setCurrentView(getDefaultViewForRole(user.role));
+  };
+
+  if (!currentUser) {
+    return <LoginView onLoginSuccess={handleLoginSuccess} />;
+  }
+
+  const activeUser: UserProfile = currentUser;
+  const safeView = resolveSafeViewForRole(currentRole, currentView);
+  const activeDashboardMode: 'manager' | 'head_chef' =
+    currentRole === 'head_chef' || safeView === 'chef_kitchen' || safeView === 'bom_report'
+      ? 'head_chef'
+      : 'manager';
+
+  const handleSafeViewChange = (nextView: NavView) => {
+    setCurrentView(resolveSafeViewForRole(currentRole, nextView));
+  };
+
+  const handleSwitchDashboardMode = (mode: 'manager' | 'head_chef') => {
+    if (currentRole === 'head_chef') {
+      setCurrentView('chef_kitchen');
+      return;
+    }
+    setCurrentView(mode === 'head_chef' ? 'chef_kitchen' : 'dashboard');
+  };
+
+  const handleLogout = () => {
+    authService.logout();
+    setCurrentUser(null);
+    setIsMobileMenuOpen(false);
   };
 
   const showToast = (msg: string) => {
     setStatusToast(msg);
     setTimeout(() => setStatusToast(null), 4000);
-  };
-
-  const handleRoleChange = async (newRole: UserRole) => {
-    const roleToLogin = newRole === 'head_chef' ? 'head_chef' : 'manager';
-    const profile = await authService.loginAsRole(roleToLogin);
-    setCurrentUser(profile);
-    setCurrentRole(profile.role);
-    setCurrentView(profile.role === 'head_chef' ? 'chef_kitchen' : 'dashboard');
   };
 
   // Helper: Append to immutable audit log (persisted to Firestore)
@@ -623,8 +647,10 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans text-slate-900">
       <Header
         currentRole={currentRole}
+        activeDashboardMode={activeDashboardMode}
         currentUser={activeUser}
-        onRoleChange={handleRoleChange}
+        onSwitchDashboardMode={handleSwitchDashboardMode}
+        onLogout={handleLogout}
         activeOrdersCount={activeOrdersCount}
         lowStockCount={lowStockCount}
         onToggleMobileMenu={() => setIsMobileMenuOpen((prev) => !prev)}
@@ -639,8 +665,8 @@ export default function App() {
 
       <div className="flex flex-1 min-w-0">
         <Sidebar
-          currentView={currentView}
-          onViewChange={setCurrentView}
+          currentView={safeView}
+          onViewChange={handleSafeViewChange}
           currentRole={currentRole}
           pendingOrdersCount={pendingOrdersCount}
           unapprovedForecastCount={unapprovedForecastCount}
@@ -649,20 +675,20 @@ export default function App() {
         />
 
         <main className="flex-1 min-w-0 overflow-y-auto pb-20 md:pb-6">
-          {/* 1. OSHPAZ (Bosh Oshpaz) MAXSUS KDS EKRANI */}
-          {(currentView === 'chef_kitchen' || (currentRole === 'head_chef' && currentView === 'dashboard')) && (
+          {/* 1. OSHPAZ (Bosh Oshpaz) MAXSUS KDS EKRANI (Menejer ham ko'ra oladi) */}
+          {safeView === 'chef_kitchen' && canRoleAccessView(currentRole, 'chef_kitchen') && (
             <div className="p-4 sm:p-6">
               <ChefKitchenView
                 onRefresh={() => {}}
                 inventory={inventory}
                 usageReports={kitchenUsageReports}
-                onNavigate={(v) => setCurrentView(v)}
+                onNavigate={(v) => handleSafeViewChange(v)}
               />
             </div>
           )}
 
-          {/* 2. MENEJER (Manager) BOSH EKRANI */}
-          {currentView === 'dashboard' && currentRole !== 'head_chef' && (
+          {/* 2. MENEJER (Manager) BOSH EKRANI (Faqat Menejer/Admin uchun) */}
+          {safeView === 'dashboard' && canRoleAccessView(currentRole, 'dashboard') && (
             <DashboardOverview
               orders={orders}
               groupOrders={groupOrders}
@@ -674,14 +700,14 @@ export default function App() {
               usageReports={kitchenUsageReports}
               lastKollektivMenu={lastKollektivMenu}
               currentRole={currentRole}
-              onNavigate={setCurrentView}
+              onNavigate={handleSafeViewChange}
               onOpenNewOrderModal={() => setIsNewOrderModalOpen(true)}
               onOpenReceiptModal={() => setStockModalState({ isOpen: true, mode: 'receipt' })}
               onApproveOrder={handleApproveOrder}
             />
           )}
 
-          {currentView === 'menu' && (
+          {safeView === 'menu' && canRoleAccessView(currentRole, 'menu') && (
             <MenuRecipesView
               dishes={dishes}
               recipes={recipes}
@@ -733,7 +759,7 @@ export default function App() {
             />
           )}
 
-          {currentView === 'inventory' && (
+          {safeView === 'inventory' && canRoleAccessView(currentRole, 'inventory') && (
             <InventoryView
               inventory={inventory}
               customCategories={inventoryCategories}
@@ -749,7 +775,7 @@ export default function App() {
             />
           )}
 
-          {currentView === 'forecast' && (
+          {safeView === 'forecast' && canRoleAccessView(currentRole, 'forecast') && (
             <AIForecastView
               forecast={forecast}
               purchasePlan={purchasePlan}
@@ -764,7 +790,7 @@ export default function App() {
             />
           )}
 
-          {currentView === 'finance' && (
+          {safeView === 'finance' && canRoleAccessView(currentRole, 'finance') && (
             <FinanceView
               transactions={transactions}
               orders={orders}
@@ -781,7 +807,7 @@ export default function App() {
             />
           )}
 
-          {currentView === 'bom_report' && (
+          {safeView === 'bom_report' && canRoleAccessView(currentRole, 'bom_report') && (
             <DailyBOMReportView
               inventory={inventory}
               dishes={dishes}
@@ -798,7 +824,7 @@ export default function App() {
             />
           )}
 
-          {currentView === 'audit' && (
+          {safeView === 'audit' && canRoleAccessView(currentRole, 'audit') && (
             <AuditLogView logs={auditLogs} currentRole={currentRole} />
           )}
         </main>

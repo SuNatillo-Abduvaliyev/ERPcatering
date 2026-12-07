@@ -25,11 +25,18 @@ function hasWholeWord(text: string, word: string): boolean {
   return new RegExp(`(?:^|[^a-zA-Z\\u0400-\\u04FF0-9])${escaped}(?:$|[^a-zA-Z\\u0400-\\u04FF0-9])`, 'i').test(text);
 }
 
+function stripDecorations(str: string): string {
+  return str
+    .replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u200D\uFE0F✅✔️❤️❌⛔️🙅‍♀️🙅‍♂️]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /**
  * Standardize dish names for Central Kitchen (Osiyo Catering & Ishonchli Taom)
  */
 export function normalizeFoodName(raw: string): string {
-  const trimmed = raw.trim();
+  const trimmed = stripDecorations(raw);
   const lower = trimmed.toLowerCase();
 
   if (lower.includes('киев') || lower.includes('kiev') || lower.includes('kvesk')) return 'Киевский котлет';
@@ -43,11 +50,37 @@ export function normalizeFoodName(raw: string): string {
   if (lower.includes('курица с гриб') || lower.includes('kuritsa s grib') || lower.includes('gribami') || lower.includes('qo‘ziqorin') || lower.includes("qo'ziqorin")) {
     return 'Курица с грибами';
   }
+  if (lower.includes('перзол') || lower.includes('perzol') || lower.includes('parzol') || lower.includes('перцол') || lower.includes('пирзол')) {
+    return 'Перзола (Perzola)';
+  }
   if (lower.includes('нагет') || lower.includes('наггет') || lower.includes('naget') || lower.includes('nugget')) return 'Нагетс';
-  if (lower.includes('крылыш') || lower.includes('крилиш') || lower.includes('krilish') || lower.includes('kryl')) return 'Крылышки';
-  if (lower.includes('бифштек') || lower.includes('bifshtek') || lower.includes('bifstek')) return 'Бифштекс';
+  if (
+    lower.includes('крылыш') ||
+    lower.includes('крилиш') ||
+    lower.includes('krilish') ||
+    lower.includes('kirilish') ||
+    lower.includes('kriliw') ||
+    lower.includes('kiriliw') ||
+    lower.includes('krylish') ||
+    lower.includes('kryl') ||
+    lower.includes('qanotcha') ||
+    hasWholeWord(lower, 'qanot')
+  ) {
+    return 'Крылышки';
+  }
+  if (
+    lower.includes('бифштек') ||
+    lower.includes('bifshtek') ||
+    lower.includes('bifstek') ||
+    lower.includes('bifwtek') ||
+    lower.includes('biwtek') ||
+    hasWholeWord(lower, 'bish') ||
+    hasWholeWord(lower, 'biw')
+  ) {
+    return 'Бифштекс';
+  }
   if (lower.includes('манти') || lower.includes('manti')) return 'Манти';
-  if (lower.includes('макарон') || lower.includes('makaron') || lower.includes('spagetti') || lower.includes('спагетти')) return 'Макарон';
+  if (lower.includes('макарон') || lower.includes('makaron') || lower.includes('spagetti') || lower.includes('spaghetti') || lower.includes('спагетти')) return 'Макарон';
   if (lower.includes('moshkichiri') || lower.includes('mowkichiri') || lower.includes('mochkichiri') || lower.includes('мошкичири') || hasWholeWord(lower, 'mosh') || hasWholeWord(lower, 'мош')) {
     return 'Moshkichiri';
   }
@@ -57,36 +90,148 @@ export function normalizeFoodName(raw: string): string {
   if (lower.includes('лангет') || lower.includes('langet')) return 'Лангет';
   if (hasWholeWord(lower, 'ток') || hasWholeWord(lower, 'tok') || lower.includes('долма') || lower.includes('dolma')) return 'Ток (Долма)';
   if (lower.includes('халим') || lower.includes('halim') || lower.includes('xalim')) return 'Халим';
-  if (lower.includes('жаркоп') || lower.includes('jarkop') || lower.includes('jarkob')) return 'Жаркоп';
+  if (lower.includes('жаркоп') || lower.includes('жаркоб') || lower.includes('jarkop') || lower.includes('jarkob')) return 'Жаркоп';
   if (lower.includes('лагмон') || lower.includes('лағмон') || lower.includes('лагман') || lower.includes('lagmon') || lower.includes("lag'mon") || lower.includes('lag‘mon')) return 'Лагмон';
   if (lower.includes('kfc') || lower.includes('kfs') || lower.includes('кфс')) return 'Кфс (KFC)';
   if (lower.includes('shashlik') || lower.includes('wawlik') || lower.includes('шашлык') || lower.includes('шашлик')) return 'Tovuq Shashlik';
   if (lower.includes('balero') || lower.includes('baliro') || lower.includes('балеро')) return 'Kuritsa Balero';
   if (lower.includes('teftel') || lower.includes('тефтел')) return 'Teftel';
+  if (
+    lower.includes('gowtsay') ||
+    lower.includes('goshtsay') ||
+    lower.includes("go'sht say") ||
+    lower.includes('go‘sht say') ||
+    lower.includes('gosht say') ||
+    lower.includes('gushtsay') ||
+    lower.includes('gushtsa') ||
+    lower.includes('gowsay') ||
+    lower.includes('гуштсай') ||
+    lower.includes('гушт сай') ||
+    lower.includes('гўшт сай')
+  ) {
+    return 'Go‘sht Say';
+  }
   if (hasWholeWord(lower, 'say') || hasWholeWord(lower, 'sai') || hasWholeWord(lower, 'сай')) return 'Say';
-  if (lower.includes('суйик') || lower.includes('суюк') || lower.includes('суюқ') || lower.includes('suyuq') || lower.includes('suyiq') || lower.includes('shorva') || lower.includes('шорва') || lower.includes('шурва')) return 'Suyuq Sho‘rva';
+  if (lower.includes('суйик') || lower.includes('суюк') || lower.includes('суюқ') || lower.includes('suyuq') || lower.includes('suyiq') || lower.includes('suyuk') || lower.includes('suyik') || lower.includes('shorva') || lower.includes('шорва') || lower.includes('шурва')) return 'Suyuq Sho‘rva';
 
   return trimmed;
 }
 
+const CANONICAL_MENU_ID_BY_NAME: Record<string, string> = {
+  'Киевский котлет': 'food_kievskiy',
+  'Котлет': 'food_kotlet',
+  'Куриный казан кебаб': 'food_kuriniy_kebab',
+  'Qozon Kabob': 'food_qozon_kabob',
+  'Курица с грибами': 'food_kuritsa_gribami',
+  'Перзола (Perzola)': 'food_perzola',
+  'Нагетс': 'food_nagets',
+  'Крылышки': 'food_krilishki',
+  'Бифштекс': 'food_bifshteks',
+  'Манти': 'food_manti',
+  'Макарон': 'food_spagetti',
+  'Moshkichiri': 'food_moshkichiri',
+  'Ош (Плов)': 'food_osh',
+  'Лангет': 'food_langet',
+  'Ток (Долма)': 'food_tok',
+  'Халим': 'food_halim',
+  'Жаркоп': 'food_jarkop',
+  'Лагмон': 'food_lagmon',
+  'Кфс (KFC)': 'food_kfc',
+  'Tovuq Shashlik': 'food_shashlik',
+  'Kuritsa Balero': 'food_balero',
+  'Teftel': 'food_teftel',
+  'Go‘sht Say': 'food_gosht_say',
+  'Say': 'food_say',
+  'Suyuq Sho‘rva': 'food_shurva',
+};
+
+const SET_SECTION_HEADER_RE = /^(?:[•\-*]*\s*)?(?:setli|сетли)(?:\s+idish(?:da)?)?[\s:：\-–—]*$/i;
+const BITTALI_SECTION_HEADER_RE = /^(?:[•\-*]*\s*)?(?:bittali|bitali|биттали|битали)(?:\s+idish(?:da)?)?[\s:：\-–—]*$/i;
+const ITOGO_SECTION_HEADER_RE = /^(?:[•\-*]*\s*)?(?:itogo|итого|итог|jami)[\s:：\-–—]*$/i;
+const GENERIC_MENU_HEADER_RE = /^(?:[•\-*]*\s*)?(?:menyu|menu|меню|kollektiv(?:\s+menyu(?:si)?)?|bugungi\s+menyu|ertangi\s+menyu)[\s:：\-–—]*$/i;
+
+function classifyMenuLineHeader(line: string): 'setli' | 'bittali' | 'itogo' | 'generic_menu' | null {
+  const cleaned = stripDecorations(line);
+  if (!cleaned) return null;
+  if (SET_SECTION_HEADER_RE.test(cleaned)) return 'setli';
+  if (BITTALI_SECTION_HEADER_RE.test(cleaned)) return 'bittali';
+  if (ITOGO_SECTION_HEADER_RE.test(cleaned)) return 'itogo';
+  if (GENERIC_MENU_HEADER_RE.test(cleaned)) return 'generic_menu';
+  return null;
+}
+
+/**
+ * Determine if a Telegram message is a Kollektiv Daily Menu (Setli / Bittali / Itogo)
+ * rather than a customer order (which might include `(Setli idishda)` or a phone number).
+ */
+export function isKollektivMenuText(rawText: string): boolean {
+  const trimmed = rawText.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+
+  // Orders always win if explicit order keywords or phones are present
+  if (/(?:zakz|zakaz|заказ|buyurtma|order\s*#?\d)/i.test(lower)) return false;
+  if (/(?:\+?998[\s\-]*\d[\d\s\-]{7,11})|(?:(?:33|55|71|77|88|9[012345789])[\s\-]*\d{3}[\s\-]*\d{2}[\s\-]*\d{2})|(?:\b\d{9}\b)/.test(trimmed)) {
+    return false;
+  }
+
+  const lines = trimmed
+    .split('\n')
+    .map((l) => stripDecorations(l))
+    .filter(Boolean);
+
+  const hasSectionHeader = lines.some((l) => classifyMenuLineHeader(l) !== null);
+  if (!hasSectionHeader) return false;
+
+  const parsed = parseKollektivMenu(trimmed);
+  return parsed.success;
+}
+
+function extractDishAndQty(cleanedLine: string): { rawDishName: string; count: number } | null {
+  // Suffix qty: "Котлет 55", "Котлет-55", "Perzola: 30 ta"
+  const suffixMatch = cleanedLine.match(/^(.*?)[\s:\-–—]+(\d+)\s*(?:ta|та|dona|дона|шт|porsiya|порция)?\.?$/i);
+  if (suffixMatch) {
+    const rawDishName = suffixMatch[1].replace(/[:\-–—]+$/, '').trim();
+    const count = parseInt(suffixMatch[2], 10);
+    if (rawDishName && Number.isFinite(count) && count >= 0 && /[a-zA-Z\u0400-\u04FF]{2,}/.test(rawDishName)) {
+      return { rawDishName, count };
+    }
+  }
+
+  // Tight dash separator without spaces: "Котлет-55"
+  const tightDashMatch = cleanedLine.match(/^([a-zA-Z\u0400-\u04FF‘ʻ'`\s]+)-(\d+)\s*(?:ta|та|dona|дона|шт)?$/i);
+  if (tightDashMatch) {
+    const rawDishName = tightDashMatch[1].trim();
+    const count = parseInt(tightDashMatch[2], 10);
+    if (rawDishName && Number.isFinite(count) && count >= 0) {
+      return { rawDishName, count };
+    }
+  }
+
+  // Leading qty: "55 Котлет" or "55 ta Котлет"
+  const leadingMatch = cleanedLine.match(/^(\d+)\s*(?:(?:ta|та|dona|дона|шт)\s+)?([a-zA-Z\u0400-\u04FF‘ʻ'`\s]{2,})$/i);
+  if (leadingMatch) {
+    const count = parseInt(leadingMatch[1], 10);
+    const rawDishName = leadingMatch[2].trim();
+    if (rawDishName && Number.isFinite(count) && count >= 0) {
+      return { rawDishName, count };
+    }
+  }
+
+  return null;
+}
+
 /**
  * Parse Kollektiv Daily Menu Text
- * Handles:
- * Setli
- * [Dishes...]
- * Suyiq [count]
- * Bittali
- * [Dishes...]
- * Itogo
- * [Dishes...]
+ * Handles full Setli + Bittali + Itogo as well as single-section menus (Setli-only / Bittali-only / Itogo-only)
  */
 export function parseKollektivMenu(rawText: string): ParsedDailyMenuResult {
   const lines = rawText
     .split('\n')
-    .map((l) => l.trim())
+    .map((l) => stripDecorations(l))
     .filter((l) => l.length > 0);
 
-  let currentSection: 'unknown' | 'setli' | 'bittali' | 'itogo' = 'unknown';
+  let currentSection: 'unknown' | 'setli' | 'bittali' | 'itogo' | 'generic_menu' = 'unknown';
 
   const setMap: Record<string, number> = {};
   const bittaliMap: Record<string, number> = {};
@@ -96,22 +241,27 @@ export function parseKollektivMenu(rawText: string): ParsedDailyMenuResult {
   for (const line of lines) {
     const lower = line.toLowerCase();
 
-    // Check Section Headers
-    if (lower.startsWith('setli') || lower.startsWith('сетли') || lower.startsWith('set')) {
-      currentSection = 'setli';
-      continue;
-    }
-    if (lower.startsWith('bittali') || lower.startsWith('биттали') || lower.startsWith('bitali') || lower.startsWith('битали') || lower.startsWith('bitta')) {
-      currentSection = 'bittali';
-      continue;
-    }
-    if (lower.startsWith('itogo') || lower.startsWith('итог') || lower.startsWith('jami')) {
-      currentSection = 'itogo';
+    const headerType = classifyMenuLineHeader(line);
+    if (headerType) {
+      currentSection = headerType;
       continue;
     }
 
     // Check for Suyuq (Soup)
-    if (lower.includes('suyiq') || lower.includes('suyuq') || lower.includes('суйик') || lower.includes('суюқ') || lower.includes('суюк') || lower.includes('shorva') || lower.includes('sho‘rva') || lower.includes("sho'rva") || lower.includes('шорва') || lower.includes('шурва')) {
+    if (
+      lower.includes('suyiq') ||
+      lower.includes('suyuq') ||
+      lower.includes('suyuk') ||
+      lower.includes('suyik') ||
+      lower.includes('суйик') ||
+      lower.includes('суюқ') ||
+      lower.includes('суюк') ||
+      lower.includes('shorva') ||
+      lower.includes('sho‘rva') ||
+      lower.includes("sho'rva") ||
+      lower.includes('шорва') ||
+      lower.includes('шурва')
+    ) {
       const match = line.match(/(\d+)/);
       if (match) {
         soupCount = parseInt(match[1], 10);
@@ -119,20 +269,27 @@ export function parseKollektivMenu(rawText: string): ParsedDailyMenuResult {
       continue;
     }
 
-    // Extract Dish Name and Quantity: e.g. "Котлет 55", "Kveskiy: 100 ta", "Say - 120"
-    const match = line.match(/^(.*?)[\s:\-–—]+(\d+)\s*(?:ta|та|dona|дона|шт|porsiya|порция)?\.?\s*[^\wа-яё]*$/i);
-    if (match) {
-      const rawDishName = match[1].replace(/[:\-–—]+$/, '').trim();
-      const count = parseInt(match[2], 10);
-      const normalizedName = normalizeFoodName(rawDishName);
+    const parsedLine = extractDishAndQty(line);
+    if (parsedLine) {
+      const normalizedName = normalizeFoodName(parsedLine.rawDishName);
+      const count = parsedLine.count;
 
-      if (rawDishName && currentSection === 'setli') {
+      if (currentSection === 'setli') {
         setMap[normalizedName] = (setMap[normalizedName] || 0) + count;
-      } else if (rawDishName && currentSection === 'bittali') {
+      } else if (currentSection === 'bittali' || currentSection === 'generic_menu') {
         bittaliMap[normalizedName] = (bittaliMap[normalizedName] || 0) + count;
-      } else if (rawDishName && currentSection === 'itogo') {
+      } else if (currentSection === 'itogo') {
         itogoMap[normalizedName] = (itogoMap[normalizedName] || 0) + count;
       }
+    }
+  }
+
+  // If ONLY an "Itogo" section was provided (neither Setli nor Bittali), treat Itogo counts as Bittali planned stock
+  // so totalPlannedCooked > 0 and incoming group orders subtract properly!
+  const hasAnySetOrBit = Object.keys(setMap).length > 0 || Object.keys(bittaliMap).length > 0;
+  if (!hasAnySetOrBit && Object.keys(itogoMap).length > 0) {
+    for (const [name, cnt] of Object.entries(itogoMap)) {
+      bittaliMap[name] = cnt;
     }
   }
 
@@ -147,7 +304,7 @@ export function parseKollektivMenu(rawText: string): ParsedDailyMenuResult {
   for (const name of allDishNames) {
     const setC = setMap[name] || 0;
     const bitC = bittaliMap[name] || 0;
-    const itogoC = itogoMap[name] || (setC + bitC);
+    const itogoC = itogoMap[name] !== undefined ? itogoMap[name] : setC + bitC;
     const sum = setC + bitC;
     const isValid = sum === itogoC;
 
@@ -168,21 +325,29 @@ export function parseKollektivMenu(rawText: string): ParsedDailyMenuResult {
 
   // Build clean summary
   let summary = `📋 <b>Kollektiv Menyusi Muvaffaqiyatli Qabul Qilindi!</b>\n\n`;
-  summary += `🍱 <b>Setli Idishlar (Osiyo Catering):</b>\n`;
-  for (const it of items.filter((x) => x.set_count > 0)) {
-    summary += `• ${it.food_name}: <b>${it.set_count} ta</b>\n`;
+  const setItems = items.filter((x) => x.set_count > 0);
+  if (setItems.length > 0) {
+    summary += `🍱 <b>Setli Idishlar (Osiyo Catering):</b>\n`;
+    for (const it of setItems) {
+      summary += `• ${it.food_name}: <b>${it.set_count} ta</b>\n`;
+    }
+    summary += `\n`;
   }
 
   if (soupCount > 0) {
-    summary += `🍲 Suyuq Sho‘rva: <b>${soupCount} ta</b> (Faqat Osiyo)\n`;
+    summary += `🍲 Suyuq Sho‘rva: <b>${soupCount} ta</b> (Faqat Osiyo)\n\n`;
   }
 
-  summary += `\n📦 <b>Bittali Idishlar (Osiyo & Ishonchli Taom):</b>\n`;
-  for (const it of items.filter((x) => x.single_count > 0)) {
-    summary += `• ${it.food_name}: <b>${it.single_count} ta</b>\n`;
+  const singleItems = items.filter((x) => x.single_count > 0);
+  if (singleItems.length > 0) {
+    summary += `📦 <b>Bittali Idishlar (Osiyo & Ishonchli Taom):</b>\n`;
+    for (const it of singleItems) {
+      summary += `• ${it.food_name}: <b>${it.single_count} ta</b>\n`;
+    }
+    summary += `\n`;
   }
 
-  summary += `\n🎯 <b>Jami Pishiriladigan (Itogo):</b>\n`;
+  summary += `🎯 <b>Jami Pishiriladigan (Itogo):</b>\n`;
   for (const it of items) {
     summary += `• ${it.food_name}: <b>${it.itogo_count} ta</b> ${it.is_valid_itogo ? '✓' : '⚠️'}\n`;
   }
@@ -192,7 +357,7 @@ export function parseKollektivMenu(rawText: string): ParsedDailyMenuResult {
   }
 
   return {
-    success: items.length > 0,
+    success: items.length > 0 || soupCount > 0,
     dateKey: getTashkentDateKey(),
     soup_count: soupCount,
     items,
@@ -209,7 +374,7 @@ export function applyKollektivMenuToFoods(
   parsed: ParsedDailyMenuResult,
   currentFoods: FoodCalculatorItem[]
 ): FoodCalculatorItem[] {
-  const updatedFoods = currentFoods.map(f => ({ ...f }));
+  const updatedFoods = currentFoods.map((f) => ({ ...f }));
 
   // 1. Reset planned counts for all existing foods so phantom dishes from previous days do not linger
   for (const f of updatedFoods) {
@@ -225,7 +390,7 @@ export function applyKollektivMenuToFoods(
 
   // 2. Update or create soup if present
   if (parsed.soup_count > 0) {
-    let soupFood = updatedFoods.find((f) => f.id === 'food_shurva');
+    const soupFood = updatedFoods.find((f) => f.id === 'food_shurva');
     if (soupFood) {
       soupFood.single_planned_count = parsed.soup_count;
       soupFood.single_sold_count = 0;
@@ -252,8 +417,10 @@ export function applyKollektivMenuToFoods(
 
   // 3. Update or add items from parsed Kollektiv menu
   for (const item of parsed.items) {
-    let existing = updatedFoods.find(
+    const canonicalId = CANONICAL_MENU_ID_BY_NAME[item.food_name];
+    const existing = updatedFoods.find(
       (f) =>
+        (canonicalId && f.id === canonicalId) ||
         f.food_name.toLowerCase() === item.food_name.toLowerCase() ||
         normalizeFoodName(f.food_name).toLowerCase() === item.food_name.toLowerCase()
     );
@@ -263,8 +430,7 @@ export function applyKollektivMenuToFoods(
       existing.single_planned_count = item.single_count;
       existing.is_bitali_only = item.set_count === 0;
     } else {
-      // Add new food item from menu
-      const newId = `food_${Date.now()}_${Math.random().toString(36).substring(7)}`;
+      const newId = canonicalId || `food_${Date.now()}_${Math.random().toString(36).substring(7)}`;
       updatedFoods.push({
         id: newId,
         food_name: item.food_name,

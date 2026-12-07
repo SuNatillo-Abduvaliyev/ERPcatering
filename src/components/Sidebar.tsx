@@ -48,36 +48,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     badge?: number;
     hideOnBottomBar?: boolean;
   }[] = [
-    // Bosh Oshpaz ekranlari
-    {
-      id: 'chef_kitchen',
-      label: 'Oshxona (KDS)',
-      mobileLabel: 'Oshxona',
-      icon: LayoutDashboard,
-      allowedRoles: ['head_chef'],
-    },
-    {
-      id: 'bom_report',
-      label: 'Xomashyo sarfi',
-      mobileLabel: 'Sarf',
-      icon: Layers,
-      allowedRoles: ['head_chef'],
-    },
-    {
-      id: 'menu',
-      label: 'Taom retseptlari',
-      mobileLabel: 'Retsept',
-      icon: UtensilsCrossed,
-      allowedRoles: ['head_chef'],
-    },
-    {
-      id: 'inventory',
-      label: 'Oshxona ombori',
-      mobileLabel: 'Ombor',
-      icon: Boxes,
-      allowedRoles: ['head_chef'],
-    },
-
     // Menejer ekranlari
     {
       id: 'dashboard',
@@ -122,6 +92,38 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: History,
       allowedRoles: ['admin', 'manager'],
       hideOnBottomBar: true,
+    },
+
+    // Bosh Oshpaz ekranlari (Menejer ham ko'ra oladi, Oshpaz esa faqat shularni ko'radi)
+    {
+      id: 'chef_kitchen',
+      label: 'Oshxona (KDS)',
+      mobileLabel: 'Oshxona',
+      icon: LayoutDashboard,
+      allowedRoles: ['head_chef', 'admin', 'manager'],
+      hideOnBottomBar: currentRole !== 'head_chef',
+    },
+    {
+      id: 'bom_report',
+      label: 'Xomashyo sarfi',
+      mobileLabel: 'Sarf',
+      icon: Layers,
+      allowedRoles: ['head_chef', 'admin', 'manager'],
+      hideOnBottomBar: currentRole !== 'head_chef',
+    },
+    {
+      id: 'menu',
+      label: 'Taom retseptlari',
+      mobileLabel: 'Retsept',
+      icon: UtensilsCrossed,
+      allowedRoles: ['head_chef'],
+    },
+    {
+      id: 'inventory',
+      label: 'Oshxona ombori',
+      mobileLabel: 'Ombor',
+      icon: Boxes,
+      allowedRoles: ['head_chef'],
     },
   ];
 
