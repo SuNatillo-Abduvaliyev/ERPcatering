@@ -486,7 +486,7 @@ export const TelegramMiniAppView: React.FC<TelegramMiniAppProps> = ({
   const overallTotalCooked = foods.reduce((sum, f) => sum + calculateTotalCooked(f), 0);
   const overallDispatched = foods.reduce((sum, f) => sum + calculateDispatchedOrSold(f), 0);
   const overallRemaining = foods.reduce((sum, f) => sum + calculateMainKitchenRemainingStock(f), 0);
-  const overallPeresipka = foods.reduce((sum, f) => sum + (f.replate_needed || 0), 0);
+  const overallPeresipka = foods.reduce((sum, f) => sum + (f.replate_needed || 0) + (f.replate_to_set || 0), 0);
 
   // Active non-cancelled group orders split cleanly by branch (zero company P&L exposure in Mini App!)
   const activeGroupOrders = groupOrders.filter((o) => o.status !== 'cancelled');
@@ -1319,20 +1319,42 @@ export const TelegramMiniAppView: React.FC<TelegramMiniAppProps> = ({
                   const bitaliRemaining = calculateBitaliRemainingBalance(food);
                   const branchCounts = branchDishSoldMap.get(food.id) || branchDishSoldMap.get(food.food_name.toLowerCase()) || { osiyo: 0, ishonch: 0 };
                   const ishonchGivenOrSold = Math.max(food.ishonch_given_count || 0, branchCounts.ishonch);
+                  const osiyoDishSold = Math.max(
+                    0,
+                    (food.set_sold_count || 0) +
+                      (food.single_sold_count || 0) +
+                      (food.lavka_given_count || 0) +
+                      (food.mahalla_given_count || 0) -
+                      branchCounts.ishonch
+                  );
+                  const setShortage = !food.is_bitali_only && (food.set_planned_count || 0) > 0 && setRemaining < 0 ? Math.abs(setRemaining) : 0;
+                  const bitaliShortage = totalCooked > 0 && bitaliRemaining < 0 ? Math.abs(bitaliRemaining) : 0;
 
                   return (
                     <div
                       key={food.id}
-                      className="bg-slate-900 border border-slate-800 rounded-2xl p-3 space-y-2.5"
+                      className={`bg-slate-900 border rounded-2xl p-3 space-y-2.5 ${
+                        setShortage > 0 || bitaliShortage > 0 ? 'border-rose-500/60' : 'border-slate-800'
+                      }`}
                     >
                       {/* Dish Top Header + +Oshiqcha Action */}
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="flex items-center flex-wrap gap-1.5">
                             <span className="font-bold text-sm text-white">{food.food_name}</span>
-                            {food.replate_needed > 0 && (
+                            {(food.replate_needed || 0) > 0 && (
                               <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 flex items-center gap-1">
-                                <Shuffle className="w-2.5 h-2.5" /> Peresipka: {food.replate_needed} ta
+                                <Shuffle className="w-2.5 h-2.5" /> Set➔Bit: {food.replate_needed}
+                              </span>
+                            )}
+                            {(food.replate_to_set || 0) > 0 && (
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 flex items-center gap-1">
+                                <Shuffle className="w-2.5 h-2.5" /> Bit➔Set: {food.replate_to_set}
+                              </span>
+                            )}
+                            {(setShortage > 0 || bitaliShortage > 0) && (
+                              <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-rose-500/25 text-rose-300 border border-rose-500/40">
+                                ⚠️ Yetmayapti: -{setShortage + bitaliShortage} ta
                               </span>
                             )}
                           </div>
@@ -1366,17 +1388,19 @@ export const TelegramMiniAppView: React.FC<TelegramMiniAppProps> = ({
                         </div>
                         <div>
                           <div className="text-[9px] text-amber-400 font-semibold">Jami Qoldi</div>
-                          <div className="text-sm font-black text-amber-400 mt-0.5">{mainRemaining}</div>
+                          <div className={`text-sm font-black mt-0.5 ${mainRemaining < 0 ? 'text-rose-400' : 'text-amber-400'}`}>
+                            {mainRemaining}
+                          </div>
                         </div>
                         <div>
                           <div className="text-[9px] text-blue-300 font-semibold">Bitali Qoldi</div>
-                          <div className={`text-sm font-black mt-0.5 ${bitaliRemaining <= 0 ? 'text-rose-400' : 'text-white'}`}>
+                          <div className={`text-sm font-black mt-0.5 ${bitaliRemaining < 0 ? 'text-rose-400' : bitaliRemaining === 0 ? 'text-amber-300' : 'text-white'}`}>
                             {bitaliRemaining}
                           </div>
                         </div>
                         <div>
                           <div className="text-[9px] text-purple-300 font-semibold">Setli Qoldi</div>
-                          <div className="text-sm font-black text-white mt-0.5">
+                          <div className={`text-sm font-black mt-0.5 ${!food.is_bitali_only && setRemaining < 0 ? 'text-rose-400' : 'text-white'}`}>
                             {food.is_bitali_only ? '—' : setRemaining}
                           </div>
                         </div>
@@ -1387,7 +1411,7 @@ export const TelegramMiniAppView: React.FC<TelegramMiniAppProps> = ({
                         <span>
                           👑 Osiyo sotuv:{' '}
                           <strong className="text-amber-300">
-                            {(food.set_sold_count || 0) + (food.single_sold_count || 0) + (food.lavka_given_count || 0) + (food.mahalla_given_count || 0)} ta
+                            {osiyoDishSold} ta
                           </strong>
                         </span>
                         <span>
@@ -1819,12 +1843,24 @@ export const TelegramMiniAppView: React.FC<TelegramMiniAppProps> = ({
                         </div>
                       </div>
 
-                      {/* Peresipka Badge */}
-                      {food.replate_needed > 0 && (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 flex items-center gap-1">
-                          <Shuffle className="w-3 h-3" /> +{food.replate_needed} Peresipka
-                        </span>
-                      )}
+                      {/* Peresipka & Shortage Badges */}
+                      <div className="flex flex-wrap items-center gap-1 justify-end">
+                        {(food.replate_needed || 0) > 0 && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 flex items-center gap-1">
+                            <Shuffle className="w-3 h-3" /> Set➔Bit +{food.replate_needed}
+                          </span>
+                        )}
+                        {(food.replate_to_set || 0) > 0 && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 flex items-center gap-1">
+                            <Shuffle className="w-3 h-3" /> Bit➔Set +{food.replate_to_set}
+                          </span>
+                        )}
+                        {totalCooked > 0 && ((!food.is_bitali_only && (food.set_planned_count || 0) > 0 && setBalance < 0) || bitaliBalance < 0) && (
+                          <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-rose-500/25 text-rose-300 border border-rose-500/40">
+                            ⚠️ Yetmayapti
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {/* Stock Grid: SETLI vs BITALI */}
@@ -1839,7 +1875,9 @@ export const TelegramMiniAppView: React.FC<TelegramMiniAppProps> = ({
                       >
                         <div className="flex items-center justify-between text-[11px]">
                           <span className="font-bold text-purple-300">🍱 Setli Idish</span>
-                          <span className="font-bold text-white">{setBalance} qoldi</span>
+                          <span className={`font-bold ${!food.is_bitali_only && setBalance < 0 ? 'text-rose-400' : 'text-white'}`}>
+                            {food.is_bitali_only ? '—' : `${setBalance} qoldi`}
+                          </span>
                         </div>
                         <div className="text-[10px] text-slate-400 mt-1 flex justify-between">
                           <span>
@@ -1876,7 +1914,7 @@ export const TelegramMiniAppView: React.FC<TelegramMiniAppProps> = ({
                       <div className="p-2 rounded-xl border bg-slate-950 border-blue-900/40">
                         <div className="flex items-center justify-between text-[11px]">
                           <span className="font-bold text-blue-300">📦 Bitali Idish</span>
-                          <span className={`font-bold ${bitaliBalance <= 0 ? 'text-rose-400' : 'text-white'}`}>
+                          <span className={`font-bold ${bitaliBalance < 0 ? 'text-rose-400' : bitaliBalance === 0 ? 'text-amber-300' : 'text-white'}`}>
                             {bitaliBalance} qoldi
                           </span>
                         </div>

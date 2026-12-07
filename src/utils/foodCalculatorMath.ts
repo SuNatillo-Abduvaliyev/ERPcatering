@@ -39,7 +39,7 @@ export function calculateMainKitchenRemainingStock(food: FoodCalculatorItem): nu
 }
 
 /**
- * Set Remaining Balance = (Set Planned + Set Excess) - Set Sold - Peresipka (Set -> Bitali Converted)
+ * Set Remaining Balance = (Set Planned + Set Excess + Peresipka Bitali->Set) - Set Sold - Peresipka (Set -> Bitali Converted)
  */
 export function calculateSetRemainingBalance(food: FoodCalculatorItem): number {
   if (food.is_bitali_only || food.set_planned_count === 0) {
@@ -47,14 +47,15 @@ export function calculateSetRemainingBalance(food: FoodCalculatorItem): number {
   }
   return (
     (food.set_planned_count || 0) +
-    (food.set_excess_count || 0) -
+    (food.set_excess_count || 0) +
+    (food.replate_to_set || 0) -
     (food.set_sold_count || 0) -
     (food.replate_needed || 0)
   );
 }
 
 /**
- * Bitali Remaining Balance = (Bitali Planned + Bitali Excess + Peresipka) - Bitali Sold - Branch Dispatches
+ * Bitali Remaining Balance = (Bitali Planned + Bitali Excess + Peresipka Set->Bitali) - Bitali Sold - Branch Dispatches - Peresipka (Bitali->Set)
  */
 export function calculateBitaliRemainingBalance(food: FoodCalculatorItem): number {
   const branchDispatches =
@@ -67,7 +68,8 @@ export function calculateBitaliRemainingBalance(food: FoodCalculatorItem): numbe
     (food.single_excess_count || 0) +
     (food.replate_needed || 0) -
     (food.single_sold_count || 0) -
-    branchDispatches
+    branchDispatches -
+    (food.replate_to_set || 0)
   );
 }
 
@@ -76,7 +78,6 @@ export function calculateBitaliRemainingBalance(food: FoodCalculatorItem): numbe
  * When Bitali stock runs out (Bitali Balance <= 0) and a sale or branch dispatch requires N Bitali portions:
  * If Set stock is available (Set Balance >= N):
  *   Convert N Set portions into Bitali:
- *   set_sold_count = set_sold_count + N
  *   replate_needed = replate_needed + N
  *   If food is Bitali-Only (setPlannedCount == 0), PERESIPKA IS DISABLED.
  */
@@ -93,7 +94,7 @@ export function executePeresipka(
   }
 
   const setBalance = calculateSetRemainingBalance(food);
-  if (setBalance < neededBitali) {
+  if (setBalance < neededBitali || neededBitali <= 0) {
     return {
       success: false,
       converted: 0,
@@ -104,6 +105,38 @@ export function executePeresipka(
   food.replate_needed = (food.replate_needed || 0) + neededBitali;
 
   return { success: true, converted: neededBitali };
+}
+
+/**
+ * PERESIPKA (Bitali ➔ Set Auto-Conversion Rule)
+ * When Set stock runs out and a Setli order (non-Lavka Osiyo order) arrives while Bittali stock is available:
+ * Convert N Bitali portions into Setli (`replate_to_set += N`).
+ * Strictly disabled if `food.is_bitali_only` or `set_planned_count === 0`.
+ */
+export function executePeresipkaToSet(
+  food: FoodCalculatorItem,
+  neededSet: number
+): { success: boolean; converted: number; error?: string } {
+  if (food.is_bitali_only || food.set_planned_count === 0) {
+    return {
+      success: false,
+      converted: 0,
+      error: `"${food.food_name}" faqat bitali taom. Peresipka taqiqlangan.`,
+    };
+  }
+
+  const bitaliBalance = calculateBitaliRemainingBalance(food);
+  if (bitaliBalance < neededSet || neededSet <= 0) {
+    return {
+      success: false,
+      converted: 0,
+      error: `Yetarli Bittali qoldig'i mavjud emas (Mavjud: ${bitaliBalance} ta, talab: ${neededSet} ta).`,
+    };
+  }
+
+  food.replate_to_set = (food.replate_to_set || 0) + neededSet;
+
+  return { success: true, converted: neededSet };
 }
 
 /**

@@ -673,7 +673,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   </div>
                 </div>
                 <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-lg">
-                  <div className="text-[11px] text-amber-800">Peresipka (Set ➔ Bit)</div>
+                  <div className="text-[11px] text-amber-800">Peresipka (Set ⇄ Bit)</div>
                   <div className="text-base font-bold text-amber-900 font-mono tabular-nums mt-0.5">
                     {dailyReport.remaining.totalPeresipka} dona
                   </div>
@@ -699,7 +699,21 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                     <tbody className="divide-y divide-slate-100">
                       {dailyReport.remaining.dishRows.map((row) => (
                         <tr key={row.foodId} className="hover:bg-slate-50/70">
-                          <td className="py-2.5 pr-3 font-semibold text-slate-900">{row.foodName}</td>
+                          <td className="py-2.5 pr-3 font-semibold text-slate-900">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span>{row.foodName}</span>
+                              {row.replateNeeded > 0 && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-800">
+                                  Peresipka: {row.replateNeeded}
+                                </span>
+                              )}
+                              {(row.remainingTotal < 0 || row.singleRemaining < 0 || row.setRemaining < 0) && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700">
+                                  ⚠️ Yetmayapti
+                                </span>
+                              )}
+                            </div>
+                          </td>
                           <td className="py-2.5 pr-3 text-right font-mono text-slate-600">
                             {row.setPlanned} /{' '}
                             <span className={row.setRemaining < 0 ? 'text-rose-700 font-bold' : 'text-slate-900 font-semibold'}>

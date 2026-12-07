@@ -85,6 +85,28 @@ export function normalizeFoodName(raw: string): string {
   if (lower.includes('moshkichiri') || lower.includes('mowkichiri') || lower.includes('mochkichiri') || lower.includes('мошкичири') || hasWholeWord(lower, 'mosh') || hasWholeWord(lower, 'мош')) {
     return 'Moshkichiri';
   }
+  if (
+    lower.includes('норин') ||
+    lower.includes('norin') ||
+    lower.includes('норын') ||
+    lower.includes('noryn') ||
+    hasWholeWord(lower, 'нарин') ||
+    hasWholeWord(lower, 'narin')
+  ) {
+    return 'Норин';
+  }
+  if (
+    lower.includes('аччик') ||
+    lower.includes('аччиқ') ||
+    lower.includes('ачиқ') ||
+    lower.includes('ачик') ||
+    lower.includes('achchiq') ||
+    lower.includes('achik') ||
+    lower.includes('achiq') ||
+    lower.includes('achhiq')
+  ) {
+    return 'Аччик ош';
+  }
   if (hasWholeWord(lower, 'ош') || hasWholeWord(lower, 'osh') || lower.includes('плов') || lower.includes('plov') || lower.includes('palov')) {
     return 'Ош (Плов)';
   }
@@ -131,6 +153,8 @@ const CANONICAL_MENU_ID_BY_NAME: Record<string, string> = {
   'Манти': 'food_manti',
   'Макарон': 'food_spagetti',
   'Moshkichiri': 'food_moshkichiri',
+  'Норин': 'food_norin',
+  'Аччик ош': 'food_achchiq_osh',
   'Ош (Плов)': 'food_osh',
   'Лангет': 'food_langet',
   'Ток (Долма)': 'food_tok',
@@ -384,6 +408,7 @@ export function applyKollektivMenuToFoods(
     f.set_sold_count = 0;
     f.single_sold_count = 0;
     f.replate_needed = 0;
+    f.replate_to_set = 0;
     f.ishonch_given_count = 0;
     f.mahalla_given_count = 0;
     f.lavka_given_count = 0;
@@ -395,6 +420,7 @@ export function applyKollektivMenuToFoods(
     if (soupFood) {
       soupFood.single_planned_count = parsed.soup_count;
       soupFood.single_sold_count = 0;
+      soupFood.is_bitali_only = true;
     } else {
       updatedFoods.push({
         id: 'food_shurva',
@@ -409,6 +435,7 @@ export function applyKollektivMenuToFoods(
         mahalla_given_count: 0,
         lavka_given_count: 0,
         replate_needed: 0,
+        replate_to_set: 0,
         unit_price_set: 0,
         unit_price_single: 30000,
         is_bitali_only: true,
@@ -445,6 +472,7 @@ export function applyKollektivMenuToFoods(
         mahalla_given_count: 0,
         lavka_given_count: 0,
         replate_needed: 0,
+        replate_to_set: 0,
         unit_price_set: 55000,
         unit_price_single: 45000,
         is_bitali_only: item.set_count === 0,

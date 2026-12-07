@@ -2,7 +2,9 @@ import { FoodCalculatorItem, GroupOrder, GroupOrderItem, OrderChannel, OrderPaym
 import {
   calculateBitaliRemainingBalance,
   calculateSetRemainingBalance,
+  calculateTotalCooked,
   executePeresipka,
+  executePeresipkaToSet,
 } from './foodCalculatorMath';
 import { normalizeFoodName } from './menuParser';
 import { getTashkentDateKey } from './tashkentTime';
@@ -31,7 +33,7 @@ export interface ParsedRawOrder {
   clientUsername?: string;
   targetTime: string;
   notes: string;
-  rawDishes: Array<{ nameQuery: string; quantity: number }>;
+  rawDishes: Array<{ nameQuery: string; quantity: number; containerOverride?: 'set' | 'single' }>;
 }
 
 export const ORDER_TEMPLATES = {
@@ -94,6 +96,28 @@ const DISH_ALIASES: Record<string, string[]> = {
   food_manti: ['manti', 'манти', 'mantiya', 'манты'],
   food_shurva: ['shorva', "sho'rva", 'sho‘rva', 'shurva', 'suyuq', 'suyiq', 'suyuk', 'suyik', 'шорва', 'шўрва', 'суюк', 'суйик'],
   food_osh: ['osh', 'palov', 'plov', 'ош', 'плов', 'палов'],
+  food_norin: ['норин', 'norin', 'норын', 'noryn', 'нарин', 'narin'],
+  food_achchiq_osh: [
+    'аччик ош',
+    'аччиқ ош',
+    'ачиқ ош',
+    'ачик ош',
+    'аччик палов',
+    'аччиқ палов',
+    'achchiq osh',
+    'achik osh',
+    'achiq osh',
+    'achchiq palov',
+    'achik ow',
+    'аччик',
+    'аччиқ',
+    'ачиқ',
+    'ачик',
+    'achchiq',
+    'achik',
+    'achiq',
+    'achhiq',
+  ],
   food_langet: ['langet', 'лангет'],
   food_tok: ['tok', 'dolma', 'ток', 'долма'],
   food_halim: ['halim', 'xalim', 'халим', 'холим'],
@@ -236,6 +260,8 @@ const CANONICAL_FOOD_META: Record<string, { name: string; bitaliOnly: boolean }>
   food_manti: { name: 'Манти', bitaliOnly: false },
   food_shurva: { name: 'Suyuq Sho‘rva', bitaliOnly: true },
   food_osh: { name: 'Ош (Плов)', bitaliOnly: false },
+  food_norin: { name: 'Норин', bitaliOnly: true },
+  food_achchiq_osh: { name: 'Аччик ош', bitaliOnly: true },
   food_langet: { name: 'Лангет', bitaliOnly: false },
   food_tok: { name: 'Ток (Долма)', bitaliOnly: false },
   food_halim: { name: 'Халим', bitaliOnly: false },
@@ -331,13 +357,17 @@ export function parseRawGroupOrderMessage(
   let targetTime = '';
   let headerRemainder = '';
   const noteLines: string[] = [];
-  const rawDishes: Array<{ nameQuery: string; quantity: number }> = [];
+  const rawDishes: Array<{ nameQuery: string; quantity: number; containerOverride?: 'set' | 'single' }> = [];
+  let hasOrderLevelBitaliTag = false;
+  let hasOrderLevelSetliTag = false;
 
   for (const line of lines) {
     const lower = line.toLowerCase();
 
-    // Skip standalone container tag lines like "(Setli idishda)" or "(bitali idishda)"
+    // Check standalone container tag lines like "(Setli idishda)" or "(bitali idishda)"
     if (/^\(?\s*(?:setli|сетли|bitali|bittali)\s*(?:idishda|idish)?\s*\)?$/i.test(line)) {
+      if (/bitali|bittali/i.test(lower)) hasOrderLevelBitaliTag = true;
+      if (/setli|сетли/i.test(lower)) hasOrderLevelSetliTag = true;
       continue;
     }
 
@@ -428,9 +458,26 @@ export function parseRawGroupOrderMessage(
         lower.includes('dostavka') ||
         lower.includes('yetkazish'))
     ) {
+      if (/\b(?:bitali|bittali)\s*(?:idishda|idish)?\b/i.test(lower)) hasOrderLevelBitaliTag = true;
+      if (/\b(?:setli|сетли)\s*(?:idishda|idish)?\b/i.test(lower)) hasOrderLevelSetliTag = true;
       noteLines.push(line.replace(/❤️/g, '').trim());
       continue;
     }
+
+    // Inline container hint on THIS dish line (e.g. "2 Osh (bittali idishda)")
+    const lineHasInlineBitali =
+      /\(\s*(?:bitali|bittali)\s*(?:idishda|idish)?\s*\)/i.test(lower) ||
+      /\b(?:bitali|bittali)\s+(?:idishda|idish)\b/i.test(lower);
+    const lineHasInlineSetli =
+      /\(\s*(?:setli|сетли)\s*(?:idishda|idish)?\s*\)/i.test(lower) ||
+      /\b(?:setli|сетли)\s+(?:idishda|idish)\b/i.test(lower) ||
+      /\b5\s*tali\b/i.test(lower) ||
+      /\blanchboks\b/i.test(lower);
+    const lineContainerOverride: 'set' | 'single' | undefined = lineHasInlineBitali
+      ? 'single'
+      : lineHasInlineSetli
+      ? 'set'
+      : undefined;
 
     // 5. Check for Dish and Quantity (e.g. "Jarkop 3", "Osh 2", "Кфс х1", "1 та лангет", "Shorva 1🍲")
     const cleanLine = stripEmojisAndKeycaps(strippedContainerLine.replace(/@[a-zA-Z0-9_]{3,32}/g, ' '))
@@ -446,14 +493,14 @@ export function parseRawGroupOrderMessage(
       const qty = parseInt(qtyLeadingMatch[1], 10);
       const dishName = qtyLeadingMatch[2].trim();
       if (dishName && qty > 0 && qty <= 500) {
-        rawDishes.push({ nameQuery: dishName, quantity: qty });
+        rawDishes.push({ nameQuery: dishName, quantity: qty, containerOverride: lineContainerOverride });
         continue;
       }
     } else if (qtyTrailingMatch && hasAlpha(qtyTrailingMatch[1])) {
       const dishName = qtyTrailingMatch[1].replace(/[-–:]+$/, '').trim();
       const qty = parseInt(qtyTrailingMatch[2], 10);
       if (dishName && qty > 0 && qty <= 500) {
-        rawDishes.push({ nameQuery: dishName, quantity: qty });
+        rawDishes.push({ nameQuery: dishName, quantity: qty, containerOverride: lineContainerOverride });
         continue;
       }
     } else {
@@ -465,10 +512,12 @@ export function parseRawGroupOrderMessage(
           .replace(/[^\w\s\u0400-\u04FF‘ʻ'`]/gu, '')
           .trim();
         if (hasAlpha(namePart) && qty > 0 && qty <= 500) {
-          rawDishes.push({ nameQuery: namePart, quantity: qty });
+          rawDishes.push({ nameQuery: namePart, quantity: qty, containerOverride: lineContainerOverride });
           continue;
         }
       }
+      if (/\b(?:bitali|bittali)\s*(?:idishda|idish)?\b/i.test(lower)) hasOrderLevelBitaliTag = true;
+      if (/\b(?:setli|сетли)\s*(?:idishda|idish)?\b/i.test(lower)) hasOrderLevelSetliTag = true;
       noteLines.push(line.replace(/❤️/g, '').trim());
     }
   }
@@ -481,6 +530,7 @@ export function parseRawGroupOrderMessage(
     const hasLavkaKeyword =
       /\(\s*lavka\s*\)/i.test(fullTextLower) ||
       /\b(?:lavka|лавка)\b/i.test(fullTextLower);
+    const hasExplicitOrderKeyword = /(?:zakz|zakaz|заказ|buyurtma|order\s*#?\d)/i.test(fullTextLower);
     const matchedKnownLavka = KNOWN_LAVKA_LOCATIONS.find((loc) => fullTextLower.includes(loc));
     const hasChakaKeyword =
       /\(\s*chakk?a\s*savdo\s*\)/i.test(fullTextLower) ||
@@ -492,7 +542,7 @@ export function parseRawGroupOrderMessage(
 
     const totalRawQty = rawDishes.reduce((s, d) => s + d.quantity, 0);
     const looksLikeBulkMahalla =
-      !orderNumber &&
+      !hasExplicitOrderKeyword &&
       !phone &&
       !targetTime &&
       !hasLavkaKeyword &&
@@ -505,7 +555,7 @@ export function parseRawGroupOrderMessage(
       channel = 'mahalla';
       groupTitle = 'Mahalla Catering';
       if (!orderNumber) orderNumber = 'Mahalla Catering';
-    } else if (hasLavkaKeyword || (!hasChakaKeyword && Boolean(matchedKnownLavka))) {
+    } else if (hasLavkaKeyword || (!hasExplicitOrderKeyword && !hasChakaKeyword && Boolean(matchedKnownLavka))) {
       channel = 'lavka';
       const cleanedTitle = headerRemainder ? cleanLavkaGroupTitle(headerRemainder) : '';
       groupTitle =
@@ -523,21 +573,16 @@ export function parseRawGroupOrderMessage(
   // - Ishonchli Taom -> strictly Bittali ('single')
   // - Lavka -> strictly Bittali ('single')
   // - Mahalla -> strictly Bittali ('single')
-  // - Chaka Savdo -> 'set' if (Setli idishda) / setli / 5 tali / lanchboks; 'single' if (bitali idishda) or default
+  // - Osiyo non-Lavka (Zakaz 34, Chaka Savdo) -> DEFAULT is Setli ('set') unless explicitly marked (bitali idishda)
+  //   (Dishes absent from Setli menu such as Norin, Achchiq osh, Sho'rva are forced to Bittali via food.is_bitali_only)
   let requestedContainer: 'set' | 'single' = 'single';
   if (branch === 'osiyo' && channel === 'chaka_savdo') {
-    const hasExplicitSetli =
-      fullTextLower.includes('setli') ||
-      fullTextLower.includes('сетли') ||
-      fullTextLower.includes('5 tali') ||
-      fullTextLower.includes('5tali') ||
-      fullTextLower.includes('lanchboks');
-    const hasExplicitBitali =
-      /\(\s*(?:bitali|bittali)\s*(?:idishda|idish)?\s*\)/i.test(fullTextLower);
+    const headerHasSetli =
+      /\b(?:setli|сетли|5\s*tali|lanchboks)\b/i.test(headerRemainder) || hasOrderLevelSetliTag;
+    const headerHasBitali =
+      /\b(?:bitali|bittali)\b/i.test(headerRemainder) || hasOrderLevelBitaliTag;
 
-    if (hasExplicitSetli && !hasExplicitBitali) {
-      requestedContainer = 'set';
-    }
+    requestedContainer = headerHasBitali && !headerHasSetli ? 'single' : 'set';
   }
 
   if (!orderNumber) {
@@ -594,10 +639,13 @@ export function matchFoodItem(
   }
   aliasMatches.sort((a, b) => b.aliasLen - a.aliasLen);
 
-  for (const { foodId } of aliasMatches) {
-    const foundById = foods.find((f) => f.id === foodId);
+  // Prevent specific multi-word dishes (e.g. "Аччик ош", "Киевский котлет", "Moshkichiri", "Go'sht Say")
+  // from mistakenly falling back onto a shorter base dish ("Ош", "Котлет", "Say") if not in `foods` yet.
+  const bestCanonicalId = aliasMatches[0]?.foodId || null;
+  if (bestCanonicalId) {
+    const foundById = foods.find((f) => f.id === bestCanonicalId);
     if (foundById) return foundById;
-    const aliases = DISH_ALIASES[foodId] || [];
+    const aliases = DISH_ALIASES[bestCanonicalId] || [];
     const foundByAliasName = foods.find((f) => {
       const fn = f.food_name.toLowerCase();
       return aliases.some((a) =>
@@ -605,6 +653,7 @@ export function matchFoodItem(
       );
     });
     if (foundByAliasName) return foundByAliasName;
+    return null;
   }
 
   // 2. Safe whole-word / longer substring match against current foods list
@@ -618,6 +667,28 @@ export function matchFoodItem(
   }
 
   // 3. Specific fallback keywords (ordered specific-first)
+  if (
+    q.includes('норин') ||
+    q.includes('norin') ||
+    q.includes('норын') ||
+    q.includes('noryn') ||
+    containsWholeWordOrPhrase(q, 'нарин') ||
+    containsWholeWordOrPhrase(q, 'narin')
+  ) {
+    return foods.find((f) => f.id === 'food_norin') || null;
+  }
+  if (
+    q.includes('аччик') ||
+    q.includes('аччиқ') ||
+    q.includes('ачиқ') ||
+    q.includes('ачик') ||
+    q.includes('achchiq') ||
+    q.includes('achik') ||
+    q.includes('achiq') ||
+    q.includes('achhiq')
+  ) {
+    return foods.find((f) => f.id === 'food_achchiq_osh') || null;
+  }
   if (q.includes('киев') || q.includes('kiev') || q.includes('kvesk')) {
     return foods.find((f) => f.id === 'food_kievskiy') || null;
   }
@@ -869,6 +940,19 @@ export interface ProcessGroupOrderOptions {
   preservePaidAmount?: number;
 }
 
+export interface PeresipkaAlertEvent {
+  foodName: string;
+  count: number;
+  direction: 'set_to_bitali' | 'bitali_to_set';
+}
+
+export interface ShortageAlertEvent {
+  foodName: string;
+  missing: number;
+  container: 'set' | 'single';
+  isBitaliOnly: boolean;
+}
+
 /**
  * Reverse an existing GroupOrder's impact on FoodCalculatorItem counters (used on edited_message & cancellation)
  */
@@ -894,11 +978,14 @@ export function reverseGroupOrderFromFoods(
     if (item.peresipkaApplied && item.peresipkaApplied > 0) {
       food.replate_needed = Math.max(0, (food.replate_needed || 0) - item.peresipkaApplied);
     }
+    if (item.peresipkaToSetApplied && item.peresipkaToSetApplied > 0) {
+      food.replate_to_set = Math.max(0, (food.replate_to_set || 0) - item.peresipkaToSetApplied);
+    }
   }
 }
 
 /**
- * Process a group order message, auto-deduct stock and trigger auto-peresipka
+ * Process a group order message, auto-deduct stock and trigger bidirectional auto-peresipka + shortage detection
  */
 export function processGroupOrderMessage(
   rawText: string,
@@ -910,6 +997,8 @@ export function processGroupOrderMessage(
   success: boolean;
   order: GroupOrder | null;
   summaryMessage: string;
+  peresipkaAlerts?: PeresipkaAlertEvent[];
+  shortageAlerts?: ShortageAlertEvent[];
   error?: string;
 } {
   const parsed = parseRawGroupOrderMessage(rawText, defaultBranch, lockBranch);
@@ -955,6 +1044,7 @@ export function processGroupOrderMessage(
           mahalla_given_count: 0,
           lavka_given_count: 0,
           replate_needed: 0,
+          replate_to_set: 0,
           unit_price_set: 55000,
           unit_price_single: 45000,
           is_bitali_only: isBitaliOnly,
@@ -964,10 +1054,11 @@ export function processGroupOrderMessage(
       }
     }
 
+    const desiredContainer = rawDish.containerOverride || parsed.requestedContainer;
     const isSetOrder =
       parsed.branch === 'osiyo' &&
       parsed.channel === 'chaka_savdo' &&
-      parsed.requestedContainer === 'set' &&
+      desiredContainer === 'set' &&
       !food.is_bitali_only;
     const containerType: 'set' | 'single' = isSetOrder ? 'set' : 'single';
     const mapKey = `${food.id}:${containerType}`;
@@ -982,24 +1073,62 @@ export function processGroupOrderMessage(
 
   // 2. Apply consolidated quantities to FoodCalculatorItem stock
   const orderItems: GroupOrderItem[] = [];
-  const autoPeresipkaList: Array<{ foodName: string; count: number }> = [];
+  const peresipkaAlerts: PeresipkaAlertEvent[] = [];
+  const shortageAlerts: ShortageAlertEvent[] = [];
 
   for (const { food, quantity, containerType } of consolidatedMap.values()) {
-    let peresipkaCount = 0;
+    let peresipkaSetToBitali = 0;
+    let peresipkaBitaliToSet = 0;
+    const hasMenuPlanned = calculateTotalCooked(food) > 0;
 
     if (containerType === 'set') {
+      const setBalBefore = calculateSetRemainingBalance(food);
+      if (setBalBefore < quantity && !food.is_bitali_only && food.set_planned_count > 0) {
+        const deficit = quantity - Math.max(0, setBalBefore);
+        const bitaliBal = calculateBitaliRemainingBalance(food);
+        if (bitaliBal > 0 && deficit > 0) {
+          const toConvert = Math.min(bitaliBal, deficit);
+          const conv = executePeresipkaToSet(food, toConvert);
+          if (conv.success && conv.converted > 0) {
+            peresipkaBitaliToSet = conv.converted;
+            peresipkaAlerts.push({
+              foodName: food.food_name,
+              count: conv.converted,
+              direction: 'bitali_to_set',
+            });
+          }
+        }
+      }
+
       food.set_sold_count = (food.set_sold_count || 0) + quantity;
+      if (hasMenuPlanned) {
+        const setBalAfter = calculateSetRemainingBalance(food);
+        if (setBalAfter < 0) {
+          shortageAlerts.push({
+            foodName: food.food_name,
+            missing: Math.abs(setBalAfter),
+            container: 'set',
+            isBitaliOnly: Boolean(food.is_bitali_only),
+          });
+        }
+      }
     } else {
-      // Check available Bitali balance; Auto-Peresipka is strictly Osiyo-only
-      const bitaliBal = calculateBitaliRemainingBalance(food);
-      if (bitaliBal < quantity && parsed.branch !== 'ishonch') {
-        const deficit = quantity - bitaliBal;
-        if (!food.is_bitali_only && food.set_planned_count > 0) {
-          const setBal = calculateSetRemainingBalance(food);
-          if (setBal >= deficit) {
-            executePeresipka(food, deficit);
-            peresipkaCount = deficit;
-            autoPeresipkaList.push({ foodName: food.food_name, count: deficit });
+      // Check available Bitali balance; Set -> Bittali auto-peresipka applies for BOTH Osiyo & IshonchliTaom
+      // whenever the dish exists in Setli (!food.is_bitali_only && food.set_planned_count > 0).
+      const bitaliBalBefore = calculateBitaliRemainingBalance(food);
+      if (bitaliBalBefore < quantity && !food.is_bitali_only && food.set_planned_count > 0) {
+        const deficit = quantity - Math.max(0, bitaliBalBefore);
+        const setBal = calculateSetRemainingBalance(food);
+        if (setBal > 0 && deficit > 0) {
+          const toConvert = Math.min(setBal, deficit);
+          const conv = executePeresipka(food, toConvert);
+          if (conv.success && conv.converted > 0) {
+            peresipkaSetToBitali = conv.converted;
+            peresipkaAlerts.push({
+              foodName: food.food_name,
+              count: conv.converted,
+              direction: 'set_to_bitali',
+            });
           }
         }
       }
@@ -1010,6 +1139,18 @@ export function processGroupOrderMessage(
         food.lavka_given_count = (food.lavka_given_count || 0) + quantity;
       } else {
         food.single_sold_count = (food.single_sold_count || 0) + quantity;
+      }
+
+      if (hasMenuPlanned) {
+        const bitaliBalAfter = calculateBitaliRemainingBalance(food);
+        if (bitaliBalAfter < 0) {
+          shortageAlerts.push({
+            foodName: food.food_name,
+            missing: Math.abs(bitaliBalAfter),
+            container: 'single',
+            isBitaliOnly: Boolean(food.is_bitali_only),
+          });
+        }
       }
     }
 
@@ -1026,7 +1167,8 @@ export function processGroupOrderMessage(
       unitPrice,
       totalPrice,
       containerType,
-      peresipkaApplied: peresipkaCount > 0 ? peresipkaCount : undefined,
+      peresipkaApplied: peresipkaSetToBitali > 0 ? peresipkaSetToBitali : undefined,
+      peresipkaToSetApplied: peresipkaBitaliToSet > 0 ? peresipkaBitaliToSet : undefined,
     });
   }
 
@@ -1108,11 +1250,26 @@ export function processGroupOrderMessage(
   summaryMessage += `⏰ <b>Vaqt:</b> ${order.targetTime}\n`;
   summaryMessage += `💰 <b>Jami summa:</b> <b>${totalAmount.toLocaleString('uz-UZ')} so‘m</b>\n\n`;
 
-  if (autoPeresipkaList.length > 0) {
-    const pLines = autoPeresipkaList
-      .map((p) => `🔄 <i>${p.foodName}: Bitali yetmagani sababli ${p.count} ta Set ➔ Bitaliga peresipka qilindi!</i>`)
+  if (peresipkaAlerts.length > 0) {
+    const pLines = peresipkaAlerts
+      .map((p) =>
+        p.direction === 'set_to_bitali'
+          ? `🔄 <i>${p.foodName}: Bittali yetmagani sababli ${p.count} ta Set ➔ Bittaliga peresipka qilindi!</i>`
+          : `🔄 <i>${p.foodName}: Setli yetmagani sababli ${p.count} ta Bittali ➔ Setliga peresipka qilindi!</i>`
+      )
       .join('\n');
     summaryMessage += `${pLines}\n\n`;
+  }
+
+  if (shortageAlerts.length > 0) {
+    const sLines = shortageAlerts
+      .map((s) =>
+        s.isBitaliOnly
+          ? `⚠️ <b>YETMAYAPTI:</b> <b>${s.foodName}</b> (Faqat Bittali) — <b>${s.missing} ta</b> yetmayapti!`
+          : `⚠️ <b>YETMAYAPTI:</b> <b>${s.foodName}</b> (${s.container === 'set' ? 'Setli ham, Bittali ham tugadi' : 'Bittali ham, Setli ham tugadi'}) — <b>${s.missing} ta</b> yetmayapti!`
+      )
+      .join('\n');
+    summaryMessage += `${sLines}\n\n`;
   }
 
   summaryMessage += `📊 <b>Joriy Oshxona Balansi:</b>\n${stockLines}\n\n`;
@@ -1122,6 +1279,8 @@ export function processGroupOrderMessage(
     success: true,
     order,
     summaryMessage,
+    peresipkaAlerts,
+    shortageAlerts,
   };
 }
 
@@ -1134,9 +1293,17 @@ export function reconcileOrdersOntoFoods(
   orders: GroupOrder[]
 ): FoodCalculatorItem[] {
   const updated = foods.map((f) => ({ ...f }));
-  for (const order of orders) {
+  // Chronological replay so earlier orders claim original containers and later ones trigger peresipka accurately
+  const chronologicalOrders = [...orders].sort((a, b) =>
+    (a.createdAt || '').localeCompare(b.createdAt || '')
+  );
+
+  for (const order of chronologicalOrders) {
     if (order.status === 'cancelled') continue;
-    const channel = order.channel || (order.branch === 'ishonch' ? 'ishonch' : 'chaka_savdo');
+    const branch = order.branch || 'osiyo';
+    const channel = order.channel || (branch === 'ishonch' ? 'ishonch' : 'chaka_savdo');
+    const parsedReconcile = order.rawText ? parseRawGroupOrderMessage(order.rawText, branch, true) : null;
+
     for (const item of order.items || []) {
       let food =
         updated.find((f) => f.id === item.foodId) ||
@@ -1161,24 +1328,53 @@ export function reconcileOrdersOntoFoods(
             mahalla_given_count: 0,
             lavka_given_count: 0,
             replate_needed: 0,
+            replate_to_set: 0,
             unit_price_set: 55000,
             unit_price_single: 45000,
-            is_bitali_only: item.containerType !== 'set',
+            is_bitali_only: meta ? meta.bitaliOnly : item.containerType !== 'set',
           };
           updated.push(food);
         }
       }
 
-      if (item.containerType === 'set') {
+      // Resolve true containerType dynamically against today's Kollektiv menu `is_bitali_only` and any inline override
+      let effectiveContainer: 'set' | 'single' = 'single';
+      if (branch === 'osiyo' && channel === 'chaka_savdo' && !food.is_bitali_only && food.set_planned_count > 0) {
+        const matchedRaw = parsedReconcile?.rawDishes.find((rd) => {
+          const matchedFood = matchFoodItem(rd.nameQuery, updated);
+          return matchedFood?.id === food!.id;
+        });
+        const desired = matchedRaw?.containerOverride || parsedReconcile?.requestedContainer || 'set';
+        effectiveContainer = desired === 'single' ? 'single' : 'set';
+      }
+      item.containerType = effectiveContainer;
+      item.peresipkaApplied = undefined;
+      item.peresipkaToSetApplied = undefined;
+
+      if (effectiveContainer === 'set') {
+        const setBal = calculateSetRemainingBalance(food);
+        if (setBal < item.quantity && !food.is_bitali_only && food.set_planned_count > 0) {
+          const deficit = item.quantity - Math.max(0, setBal);
+          const bitaliBal = calculateBitaliRemainingBalance(food);
+          if (bitaliBal > 0 && deficit > 0) {
+            const toConvert = Math.min(bitaliBal, deficit);
+            const conv = executePeresipkaToSet(food, toConvert);
+            if (conv.success && conv.converted > 0) {
+              item.peresipkaToSetApplied = conv.converted;
+            }
+          }
+        }
         food.set_sold_count = (food.set_sold_count || 0) + item.quantity;
       } else {
         const bitaliBal = calculateBitaliRemainingBalance(food);
-        if (bitaliBal < item.quantity && order.branch !== 'ishonch') {
-          const deficit = item.quantity - bitaliBal;
-          if (!food.is_bitali_only && food.set_planned_count > 0) {
-            const setBal = calculateSetRemainingBalance(food);
-            if (setBal >= deficit) {
-              executePeresipka(food, deficit);
+        if (bitaliBal < item.quantity && !food.is_bitali_only && food.set_planned_count > 0) {
+          const deficit = item.quantity - Math.max(0, bitaliBal);
+          const setBal = calculateSetRemainingBalance(food);
+          if (setBal > 0 && deficit > 0) {
+            const toConvert = Math.min(setBal, deficit);
+            const conv = executePeresipka(food, toConvert);
+            if (conv.success && conv.converted > 0) {
+              item.peresipkaApplied = conv.converted;
             }
           }
         }

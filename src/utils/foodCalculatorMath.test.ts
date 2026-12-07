@@ -131,7 +131,7 @@ Itogo
   assert.equal(kotlet.single_planned_count, 50);
 });
 
-test('Ishonchli Taom group orders always force Bittali container, lock branch, and forbid Peresipka', () => {
+test('Ishonchli Taom group orders always force Bittali container, lock branch, and trigger Set->Bittali Peresipka + shortage alert', () => {
   const foods = [
     createDish({ id: 'food_osh', food_name: 'Ош (Плов)', set_planned_count: 20, single_planned_count: 5 }),
   ];
@@ -140,7 +140,7 @@ test('Ishonchli Taom group orders always force Bittali container, lock branch, a
   assert.equal(looksLikeGroupOrder('Манти 3\nОш 2\n901234567'), true);
   assert.equal(looksLikeGroupOrder('Nechta qoldi?'), false);
 
-  // Bound Ishonchli group order even mentioning "osiyo" and "setli" stays locked to ishonch + single + NO Peresipka
+  // Bound Ishonchli group order even mentioning "osiyo" and "setli" stays locked to ishonch + single
   const ishonchRes = processGroupOrderMessage('Osiyo kuryer setli\nOsh 3\n+998901234567', foods, 'ishonch', true);
   assert.equal(ishonchRes.success, true);
   assert.ok(ishonchRes.order);
@@ -150,22 +150,28 @@ test('Ishonchli Taom group orders always force Bittali container, lock branch, a
   assert.equal(foods[0].replate_needed, 0);
   assert.equal(calculateBitaliRemainingBalance(foods[0]), 2);
 
-  // Even when Ishonchli exceeds Bitali balance, Peresipka is NEVER triggered for Ishonchli
+  // When Ishonchli exceeds Bitali balance and Setli stock exists, triggers Set->Bittali Peresipka!
   const ishonchOverFoods = [
     createDish({ id: 'food_osh', food_name: 'Ош (Плов)', set_planned_count: 20, single_planned_count: 2 }),
   ];
   const ishonchOverRes = processGroupOrderMessage('Zakaz 99\nOsh 5\n+998901234567', ishonchOverFoods, 'ishonch', true);
   assert.equal(ishonchOverRes.success, true);
-  assert.equal(ishonchOverRes.order?.items[0].peresipkaApplied, undefined);
-  assert.equal(ishonchOverFoods[0].replate_needed, 0);
+  assert.equal(ishonchOverRes.order?.items[0].peresipkaApplied, 3);
+  assert.equal(ishonchOverFoods[0].replate_needed, 3);
+  assert.equal(calculateSetRemainingBalance(ishonchOverFoods[0]), 17);
+  assert.equal(calculateBitaliRemainingBalance(ishonchOverFoods[0]), 0);
+  assert.equal(ishonchOverRes.peresipkaAlerts?.length, 1);
+  assert.equal(ishonchOverRes.shortageAlerts?.length, 0);
 
-  // Osiyo order asking 5 Bitali when 2 remain triggers 3 auto-peresipka from Set
-  const osiyoRes = processGroupOrderMessage('Zakaz 13 Osiyo\nOsh 5\n+998901234568', foods, 'osiyo', true);
+  // Osiyo order asking 5 with (bitali idishda) when 2 Bittali remain triggers 3 Set->Bitali peresipka
+  const osiyoRes = processGroupOrderMessage('Zakaz 13 Osiyo (bitali idishda)\nOsh 5\n+998901234568', foods, 'osiyo', true);
   assert.equal(osiyoRes.success, true);
   assert.ok(osiyoRes.order);
   assert.equal(osiyoRes.order.branch, 'osiyo');
+  assert.equal(osiyoRes.order.items[0].containerType, 'single');
   assert.equal(osiyoRes.order.items[0].peresipkaApplied, 3);
   assert.equal(calculateSetRemainingBalance(foods[0]), 17);
+  assert.equal(calculateBitaliRemainingBalance(foods[0]), 0);
 });
 
 test('Real group order parser ignores phone numbers, time ranges, and price amounts as dish quantities', () => {
@@ -535,7 +541,7 @@ Say - 60`;
   assert.equal(say.single_count, 60);
 });
 
-test('31. processGroupOrderMessage accurately disambiguates Kievskiy vs Kotlet, Osh vs Moshkichiri, and inline container lines', () => {
+test('31. processGroupOrderMessage accurately disambiguates Kievskiy vs Kotlet, Osh vs Moshkichiri, and inline vs default Setli lines', () => {
   const rawMenu = `Setli
 Котлет 40
 Киевский котлет 50
@@ -569,13 +575,160 @@ Moshkichiri 5
   const mosh = foods.find((f) => f.food_name === 'Moshkichiri')!;
   const osh = foods.find((f) => f.food_name === 'Ош (Плов)')!;
 
-  assert.equal(kotlet.single_sold_count, 0);
-  assert.equal(kievskiy.single_sold_count, 10);
-  assert.equal(calculateBitaliRemainingBalance(kievskiy), 20);
-  assert.equal(mosh.single_sold_count, 5);
-  assert.equal(calculateBitaliRemainingBalance(mosh), 15);
+  assert.equal(kotlet.set_sold_count, 0);
+  assert.equal(kievskiy.set_sold_count, 10);
+  assert.equal(calculateSetRemainingBalance(kievskiy), 40);
+  assert.equal(mosh.set_sold_count, 5);
+  assert.equal(calculateSetRemainingBalance(mosh), 25);
   assert.equal(osh.single_sold_count, 2);
   assert.equal(calculateBitaliRemainingBalance(osh), 48);
 });
+
+test('32. Dual-branch Setli/Bittali rules, Norin/Achchiq osh Bittali-only, Peresipka, and Yetmayapti shortage alerts', () => {
+  const menuText = `Setli
+Долма 10
+Перзола 10
+
+Bittali
+Долма 15
+Норин 210
+Аччик ош 85
+Перзола 25
+
+Itogo
+Долма 25
+Норин 210
+Аччик ош 85
+Перзола 35
+
+Shorva 25`;
+
+  const parsedMenu = parseKollektivMenu(menuText);
+  assert.equal(parsedMenu.success, true);
+  assert.equal(parsedMenu.discrepancies.length, 0);
+  const foods = applyKollektivMenuToFoods(parsedMenu, []);
+
+  const dolma = foods.find((f) => f.id === 'food_tok')!;
+  const perzola = foods.find((f) => f.id === 'food_perzola')!;
+  const norin = foods.find((f) => f.id === 'food_norin')!;
+  const achchiqOsh = foods.find((f) => f.id === 'food_achchiq_osh')!;
+  const shorva = foods.find((f) => f.id === 'food_shurva')!;
+
+  assert.ok(dolma && perzola && norin && achchiqOsh && shorva);
+  assert.equal(foods.find((f) => f.id === 'food_osh'), undefined); // Achchiq osh must never collide with Osh (Plov)
+  assert.equal(dolma.is_bitali_only, false);
+  assert.equal(perzola.is_bitali_only, false);
+  assert.equal(norin.is_bitali_only, true);
+  assert.equal(achchiqOsh.is_bitali_only, true);
+  assert.equal(shorva.is_bitali_only, true);
+
+  // 1. Osiyo Zakaz 34 (no Lavka, no bitali tag):
+  //    Долма 12 -> Setli (10 planned -> 2 Bittali->Setli Peresipka -> 0 Set left, 13 Bittali left)
+  //    Норин 10 -> strictly Bittali (200 left), ZERO Peresipka
+  //    Аччик ош 5 -> strictly Bittali (80 left), ZERO Peresipka
+  //    Перзола 5 -> Setli (5 left)
+  const osiyo34 = processGroupOrderMessage(
+    `Zakaz 34 Dilshod
+Долма 12
+Норин 10
+Аччик ош 5
+Перзола 5
++998901234567`,
+    foods,
+    'osiyo',
+    true
+  );
+  assert.equal(osiyo34.success, true);
+  assert.equal(dolma.set_sold_count, 12);
+  assert.equal(dolma.replate_to_set, 2);
+  assert.equal(calculateSetRemainingBalance(dolma), 0);
+  assert.equal(calculateBitaliRemainingBalance(dolma), 13);
+  assert.equal(norin.single_sold_count, 10);
+  assert.equal(norin.set_sold_count, 0);
+  assert.equal(norin.replate_needed, 0);
+  assert.equal(norin.replate_to_set, 0);
+  assert.equal(calculateBitaliRemainingBalance(norin), 200);
+  assert.equal(achchiqOsh.single_sold_count, 5);
+  assert.equal(achchiqOsh.replate_needed, 0);
+  assert.equal(achchiqOsh.replate_to_set, 0);
+  assert.equal(calculateBitaliRemainingBalance(achchiqOsh), 80);
+  assert.equal(perzola.set_sold_count, 5);
+  assert.equal(calculateSetRemainingBalance(perzola), 5);
+  assert.equal(osiyo34.peresipkaAlerts?.some((a) => a.direction === 'bitali_to_set' && a.count === 2), true);
+  assert.equal(osiyo34.shortageAlerts?.length, 0);
+
+  // 2. Osiyo Zakaz(Lavka) 4: kadishva -> Долма 15 (strictly Bittali; 13 remain -> 0 Set remain -> 2 ta yetmayapti)
+  const lavkaRes = processGroupOrderMessage(
+    `Zakaz(Lavka) 4: kadishva✅a
+Долма 15`,
+    foods,
+    'osiyo',
+    true
+  );
+  assert.equal(lavkaRes.success, true);
+  assert.equal(dolma.lavka_given_count, 15);
+  assert.equal(calculateBitaliRemainingBalance(dolma), -2);
+  assert.equal(lavkaRes.shortageAlerts?.length, 1);
+  assert.equal(lavkaRes.shortageAlerts?.[0].missing, 2);
+
+  // 3. IshonchliTaom Zakaz 18 -> Перзола 30 (25 Bittali remain -> triggers 5 Set->Bittali Peresipka -> 0 Set, 0 Bittali)
+  const ishonch18 = processGroupOrderMessage(
+    `Zakaz 18: Bobur
+Перзола 30
+901112233`,
+    foods,
+    'ishonch',
+    true
+  );
+  assert.equal(ishonch18.success, true);
+  assert.equal(ishonch18.order?.branch, 'ishonch');
+  assert.equal(perzola.single_sold_count, 30);
+  assert.equal(perzola.replate_needed, 5);
+  assert.equal(calculateSetRemainingBalance(perzola), 0);
+  assert.equal(calculateBitaliRemainingBalance(perzola), 0);
+  assert.equal(ishonch18.peresipkaAlerts?.some((a) => a.direction === 'set_to_bitali' && a.count === 5), true);
+  assert.equal(ishonch18.shortageAlerts?.length, 0);
+
+  // 4. IshonchliTaom Zakaz 19 -> Перзола 4 -> triggers YETMAYAPTI alert (-4)
+  const ishonch19 = processGroupOrderMessage(
+    `Zakaz 19: Sardor
+Перзола 4
+904445566`,
+    foods,
+    'ishonch',
+    true
+  );
+  assert.equal(ishonch19.success, true);
+  assert.equal(calculateBitaliRemainingBalance(perzola), -4);
+  assert.equal(ishonch19.shortageAlerts?.length, 1);
+  assert.equal(ishonch19.shortageAlerts?.[0].missing, 4);
+
+  // 5. Orders arriving BEFORE Kollektiv menu reconcile cleanly onto menu rules (Долма -> Set, Норин/Аччик ош -> Bittali)
+  const preFoods: FoodCalculatorItem[] = [];
+  const preOrder = processGroupOrderMessage(
+    `Zakaz 55: Chilonzor
+Долма 4
+Норин 6
+Аччик ош 2
+907778899`,
+    preFoods,
+    'osiyo',
+    true
+  );
+  assert.equal(preOrder.success, true);
+  assert.ok(preOrder.order);
+
+  const freshFoods = applyKollektivMenuToFoods(parsedMenu, []);
+  const reconciled = reconcileOrdersOntoFoods(freshFoods, [preOrder.order]);
+  const rDolma = reconciled.find((f) => f.id === 'food_tok')!;
+  const rNorin = reconciled.find((f) => f.id === 'food_norin')!;
+  const rAchchiq = reconciled.find((f) => f.id === 'food_achchiq_osh')!;
+  assert.equal(rDolma.set_sold_count, 4);
+  assert.equal(rNorin.is_bitali_only, true);
+  assert.equal(rNorin.single_sold_count, 6);
+  assert.equal(rAchchiq.is_bitali_only, true);
+  assert.equal(rAchchiq.single_sold_count, 2);
+});
+
 
 

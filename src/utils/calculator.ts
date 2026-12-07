@@ -1149,7 +1149,7 @@ export function computeDailyManagerReport(params: {
         ishonchGiven: f.ishonch_given_count || 0,
         mahallaGiven: f.mahalla_given_count || 0,
         lavkaGiven: f.lavka_given_count || 0,
-        replateNeeded: f.replate_needed || 0,
+        replateNeeded: (f.replate_needed || 0) + (f.replate_to_set || 0),
         remainingTotal,
         setRemaining: calculateSetRemainingBalance(f),
         singleRemaining: calculateBitaliRemainingBalance(f),

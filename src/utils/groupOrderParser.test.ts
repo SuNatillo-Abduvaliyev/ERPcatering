@@ -89,7 +89,7 @@ Eski qora idishda`;
   assert.equal(osh.quantity, 2);
 });
 
-test('processGroupOrderMessage auto-deducts inventory for Osiyo Catering order', () => {
+test('processGroupOrderMessage auto-deducts Setli inventory for Osiyo non-Lavka order by default', () => {
   const foods = JSON.parse(JSON.stringify(SAMPLE_FOODS));
   const rawText = `❤️ Zakaz ❤️ 22 Азияга  Xod ❤️ dok ❤️ ✅o
 
@@ -106,12 +106,16 @@ Eski qora idishda`;
   assert.ok(result.order);
   assert.equal(result.order.orderNumber, 'Zakaz #22');
   assert.equal(result.order.branch, 'osiyo');
+  assert.equal(result.order.items[0].containerType, 'set');
+  assert.equal(result.order.items[1].containerType, 'set');
 
   const jarkopFood = foods.find((f: FoodCalculatorItem) => f.id === 'food_jarkop');
-  assert.equal(jarkopFood.single_sold_count, 3);
+  assert.equal(jarkopFood.set_sold_count, 3);
+  assert.equal(jarkopFood.single_sold_count, 0);
 
   const oshFood = foods.find((f: FoodCalculatorItem) => f.id === 'food_osh');
-  assert.equal(oshFood.single_sold_count, 2);
+  assert.equal(oshFood.set_sold_count, 2);
+  assert.equal(oshFood.single_sold_count, 0);
 
   assert.ok(result.summaryMessage.includes('Osiyo Catering'));
 });
@@ -148,7 +152,7 @@ test('extractClientUsername and processGroupOrderMessage preserve Telegram @user
   assert.equal(res.order?.paidAmount, 135000);
 });
 
-test('end-to-end menu entry + real-world Zakaz 50, Zakaz 41, Zakaz 42 typos deduct accurately', () => {
+test('end-to-end menu entry + real-world Zakaz 50, Zakaz 41, Zakaz 42 typos deduct accurately across Setli & Bittali-only', () => {
   const menuText = `Setli
 Перзола 20
 Долма 30
@@ -169,7 +173,7 @@ Go'sht say 30`;
 
   const foods = applyKollektivMenuToFoods(parsedMenu, []);
 
-  // 1. Zakaz 50 with flag emoji and ZWJ emojis on notes
+  // 1. Zakaz 50 with flag emoji and ZWJ emojis on notes -> defaults to Setli for Set+Bittali dishes
   const res50 = processGroupOrderMessage(
     `Zakaz 50 🇯
 
@@ -191,8 +195,8 @@ Kofe berilmasin🙅‍♀🙅‍♀
 
   const perzola = foods.find((f) => f.id === 'food_perzola')!;
   const dolma = foods.find((f) => f.id === 'food_tok')!;
-  assert.equal(perzola.single_sold_count, 10);
-  assert.equal(dolma.single_sold_count, 12);
+  assert.equal(perzola.set_sold_count, 10);
+  assert.equal(dolma.set_sold_count, 12);
 
   // 2. Zakaz 41 with Kirilishki typo
   const res41 = processGroupOrderMessage(
@@ -206,7 +210,7 @@ Bifshteks 2`,
   );
   assert.equal(res41.success, true);
 
-  // 3. Zakaz 42 with Bifwteks, Gowtsay, Kriliwka, 2ta bish, 1ta qanot, suyuk 4
+  // 3. Zakaz 42 with Bifwteks, Gowtsay (Bittali-only because absent from Setli!), Kriliwka, 2ta bish, 1ta qanot, suyuk 4
   const res42 = processGroupOrderMessage(
     `Zakaz 42 MYRAS✅mm
 
@@ -227,17 +231,19 @@ suyuk 4`,
   const goshtSay = foods.find((f) => f.id === 'food_gosht_say')!;
   const shurva = foods.find((f) => f.id === 'food_shurva')!;
 
-  // Bifshteks: 2 (Zakaz 41) + 2 (Bifwteks) + 2 (2ta bish) = 6
-  assert.equal(bifshteks.single_sold_count, 6);
-  // Krilishki: 6 (Zakaz 41) + 6 (Kriliwka) + 1 (1ta qanot) = 13
-  assert.equal(krilishki.single_sold_count, 13);
-  // Go'sht Say: 3
+  // Bifshteks: 2 (Zakaz 41) + 2 (Bifwteks) + 2 (2ta bish) = 6 (Setli)
+  assert.equal(bifshteks.set_sold_count, 6);
+  // Krilishki: 6 (Zakaz 41) + 6 (Kriliwka) + 1 (1ta qanot) = 13 (Setli)
+  assert.equal(krilishki.set_sold_count, 13);
+  // Go'sht Say: absent from Setli -> strictly Bittali (single_sold_count = 3, zero peresipka)
+  assert.equal(goshtSay.is_bitali_only, true);
   assert.equal(goshtSay.single_sold_count, 3);
-  // Suyuq Sho'rva: 4
+  assert.equal(goshtSay.set_sold_count, 0);
+  // Suyuq Sho'rva: 4 (Bittali-only)
   assert.equal(shurva.single_sold_count, 4);
 });
 
-test('Zakaz 50 with flag and keycap emojis (0️⃣0️⃣0️⃣) strips garbage tokens and deducts Перзола cleanly', () => {
+test('Zakaz 50 with flag and keycap emojis (0️⃣0️⃣0️⃣) triggers Bittali->Setli Peresipka when Setli runs out', () => {
   const menuText = `Setli
 Перзола 15
 
@@ -270,5 +276,6 @@ Kofe berilmasin🙅‍♀🙅‍♀
   assert.equal(res.success, true);
   assert.equal(res.order?.totalQuantity, 25);
   const perzola = foods.find((f) => f.id === 'food_perzola')!;
-  assert.equal(perzola.single_sold_count, 25);
+  assert.equal(perzola.set_sold_count, 25);
+  assert.equal(perzola.replate_to_set, 10);
 });

@@ -387,6 +387,7 @@ export interface FoodCalculatorItem {
   mahalla_given_count: number;
   lavka_given_count: number;
   replate_needed: number; // Peresipka (Set -> Bitali)
+  replate_to_set?: number; // Peresipka (Bitali -> Set)
   unit_price_set: number;
   unit_price_single: number;
   is_bitali_only: boolean;
@@ -448,6 +449,7 @@ export interface GroupOrderItem {
   totalPrice: number;
   containerType: 'set' | 'single';
   peresipkaApplied?: number;
+  peresipkaToSetApplied?: number;
 }
 
 export type OrderChannel = 'chaka_savdo' | 'lavka' | 'mahalla' | 'ishonch';

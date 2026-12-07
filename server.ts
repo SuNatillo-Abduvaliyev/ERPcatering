@@ -817,7 +817,7 @@ function buildInChatHomePayload() {
   const totalCooked = foodItems.reduce((s, f) => s + calculateTotalCooked(f), 0);
   const totalSold = foodItems.reduce((s, f) => s + calculateDispatchedOrSold(f), 0);
   const totalRem = foodItems.reduce((s, f) => s + calculateMainKitchenRemainingStock(f), 0);
-  const peresipkaTotal = foodItems.reduce((s, f) => s + (f.replate_needed || 0), 0);
+  const peresipkaTotal = foodItems.reduce((s, f) => s + (f.replate_needed || 0) + (f.replate_to_set || 0), 0);
   const debtCount = groupOrders.filter((o) => o.status !== 'cancelled' && (o.paymentStatus === 'debt' || (o.isDebt && !o.debtSettled))).length;
 
   const text =
@@ -863,8 +863,13 @@ function buildInChatQoldiqPayload() {
   const lines = foodItems.map((f) => {
     const setBal = f.is_bitali_only ? '—' : `${calculateSetRemainingBalance(f)}`;
     const bitBal = calculateBitaliRemainingBalance(f);
-    const prep = f.replate_needed ? ` | 🔄 Peresipka: <b>${f.replate_needed}</b>` : '';
-    return `• <b>${f.food_name}</b>\n  Set: <b>${setBal}</b> | Bitali: <b>${bitBal}</b>${prep}`;
+    const prepS2B = f.replate_needed ? ` | 🔄 Set➔Bit: <b>${f.replate_needed}</b>` : '';
+    const prepB2S = f.replate_to_set ? ` | 🔄 Bit➔Set: <b>${f.replate_to_set}</b>` : '';
+    const short =
+      calculateTotalCooked(f) > 0 && ((!f.is_bitali_only && (f.set_planned_count || 0) > 0 && calculateSetRemainingBalance(f) < 0) || bitBal < 0)
+        ? ' | ⚠️ <b>Yetmayapti!</b>'
+        : '';
+    return `• <b>${f.food_name}</b>\n  Set: <b>${setBal}</b> | Bitali: <b>${bitBal}</b>${prepS2B}${prepB2S}${short}`;
   }).join('\n');
 
   const buttons = foodItems.slice(0, 6).map((f) => {
@@ -932,7 +937,7 @@ async function processAdminConversationalMessage(
   const totalCooked = foodItems.reduce((s, f) => s + calculateTotalCooked(f), 0);
   const totalDispatched = foodItems.reduce((s, f) => s + calculateDispatchedOrSold(f), 0);
   const totalRemaining = foodItems.reduce((s, f) => s + calculateMainKitchenRemainingStock(f), 0);
-  const totalPeresipka = foodItems.reduce((s, f) => s + (f.replate_needed || 0), 0);
+  const totalPeresipka = foodItems.reduce((s, f) => s + (f.replate_needed || 0) + (f.replate_to_set || 0), 0);
 
   // Ishonchli Taom specific metrics
   const ishonchTotalGiven = foodItems.reduce((s, f) => s + (f.ishonch_given_count || 0), 0);
@@ -1306,6 +1311,26 @@ async function processAdminConversationalMessage(
         console.log(`✏️ [Telegram] Tahrirlangan zakaz qayta hisoblandi (${editedResult.order.channel}, Edit #${nextEditCount}): ${editedResult.order.totalQuantity} porsiya`);
 
         if (isGroup) {
+          if (
+            isPollingActive &&
+            telegramAccessConfig.ownerIds.length > 0 &&
+            ((editedResult.peresipkaAlerts?.length || 0) > 0 || (editedResult.shortageAlerts?.length || 0) > 0)
+          ) {
+            const pMsgs = (editedResult.peresipkaAlerts || []).map((p) =>
+              p.direction === 'set_to_bitali'
+                ? `🔄 <b>${p.foodName}</b>: ${p.count} ta Set ➔ Bittaliga peresipka`
+                : `🔄 <b>${p.foodName}</b>: ${p.count} ta Bittali ➔ Setliga peresipka`
+            );
+            const sMsgs = (editedResult.shortageAlerts || []).map(
+              (s) => `⚠️ <b>YETMAYAPTI:</b> ${s.foodName} — <b>${s.missing} ta</b> yetmayapti!`
+            );
+            const alertBody =
+              `📢 <b>Oshxona Ogohlantirishi (${editedResult.order.branch === 'ishonch' ? 'Ishonchli Taom' : 'Osiyo'} • ${editedResult.order.orderNumber} tahrir):</b>\n\n` +
+              [...pMsgs, ...sMsgs].join('\n');
+            for (const ownerId of telegramAccessConfig.ownerIds) {
+              void sendTelegramMessage(ownerId, alertBody).catch(() => {});
+            }
+          }
           return {
             replyText: '',
             reactionEmoji: '👍',
@@ -1350,6 +1375,26 @@ async function processAdminConversationalMessage(
       await saveGroupOrderToFirestore(orderResult.order);
       // Qabul qilingan zakazlar guruhida bot HECH QACHON matnli xabar yubormaydi — faqat jimgina 👍 reaksiyasi!
       if (isGroup) {
+        if (
+          isPollingActive &&
+          telegramAccessConfig.ownerIds.length > 0 &&
+          ((orderResult.peresipkaAlerts?.length || 0) > 0 || (orderResult.shortageAlerts?.length || 0) > 0)
+        ) {
+          const pMsgs = (orderResult.peresipkaAlerts || []).map((p) =>
+            p.direction === 'set_to_bitali'
+              ? `🔄 <b>${p.foodName}</b>: ${p.count} ta Set ➔ Bittaliga peresipka`
+              : `🔄 <b>${p.foodName}</b>: ${p.count} ta Bittali ➔ Setliga peresipka`
+          );
+          const sMsgs = (orderResult.shortageAlerts || []).map(
+            (s) => `⚠️ <b>YETMAYAPTI:</b> ${s.foodName} — <b>${s.missing} ta</b> yetmayapti!`
+          );
+          const alertBody =
+            `📢 <b>Oshxona Ogohlantirishi (${orderResult.order.branch === 'ishonch' ? 'Ishonchli Taom' : 'Osiyo'} • ${orderResult.order.orderNumber}):</b>\n\n` +
+            [...pMsgs, ...sMsgs].join('\n');
+          for (const ownerId of telegramAccessConfig.ownerIds) {
+            void sendTelegramMessage(ownerId, alertBody).catch(() => {});
+          }
+        }
         return {
           replyText: '',
           reactionEmoji: '👍',
@@ -1387,7 +1432,7 @@ async function processAdminConversationalMessage(
       `• Jami pishdi: <b>${totalCooked} dona</b>\n` +
       `• Sotildi / Berildi: <b>${totalDispatched} dona</b>\n` +
       `• Oshxonada qoldi: <b>${totalRemaining} dona</b>\n` +
-      (totalPeresipka > 0 ? `• 🔄 Peresipka qilingan: <b>${totalPeresipka} ta Set ➔ Bitali</b>\n\n` : '\n') +
+      (totalPeresipka > 0 ? `• 🔄 Peresipka qilingan: <b>${totalPeresipka} ta Set ⇄ Bitali</b>\n\n` : '\n') +
       `👇 <i>Telegram ichida qulay boshqarish uchun Admin Mini App'ni oching yoki buyruq yozing:</i>`;
 
     return {
@@ -1398,29 +1443,39 @@ async function processAdminConversationalMessage(
 
   // 2. Peresipka command
   if (lower.includes('peresipka') || cleanLower === '/peresipka') {
-    if (isIshonchBranch) {
-      return {
-        replyText:
-          `ℹ️ <b>Peresipka haqida:</b>\n\n` +
-          `"Ishonchli Taom" filiali <b>faqat Bittali idish</b> bilan ishlaydi.\n` +
-          `Peresipka (Set ➔ Bittali) faqat bosh oshxona (Osiyo Catering) ichida amalga oshiriladi.`,
-        keyboardMarkup: getFoodCalculatorKeyboardMarkup(isGroup),
-      };
-    }
-
-    const lines = foodItems
+    const peresipkaLines = foodItems
       .filter((f) => !f.is_bitali_only)
+      .map((f) => {
+        const sBal = calculateSetRemainingBalance(f);
+        const bBal = calculateBitaliRemainingBalance(f);
+        const pS2B = f.replate_needed || 0;
+        const pB2S = f.replate_to_set || 0;
+        const prepTag = [
+          pS2B > 0 ? `Set➔Bit: <b>${pS2B}</b>` : '',
+          pB2S > 0 ? `Bit➔Set: <b>${pB2S}</b>` : '',
+        ].filter(Boolean).join(', ');
+        const shortageTag =
+          sBal < 0 || bBal < 0
+            ? ` ⚠️ <b>Yetmayapti: ${Math.abs(Math.min(0, sBal) + Math.min(0, bBal))} ta</b>`
+            : '';
+        return `• <b>${f.food_name}</b>: Set: <b>${sBal}</b> | Bitali: <b>${bBal}</b>${prepTag ? ` | ${prepTag}` : ''}${shortageTag}`;
+      })
+      .join('\n');
+
+    const bitaliOnlyShortages = foodItems
+      .filter((f) => f.is_bitali_only && calculateBitaliRemainingBalance(f) < 0)
       .map(
         (f) =>
-          `• <b>${f.food_name}</b>: Set qoldiq: <b>${calculateSetRemainingBalance(f)}</b> | Bitali qoldiq: <b>${calculateBitaliRemainingBalance(f)}</b> | Peresipka: <b>${f.replate_needed || 0} ta</b>`
+          `• ⚠️ <b>${f.food_name}</b> (Faqat Bittali): <b>${Math.abs(calculateBitaliRemainingBalance(f))} ta yetmayapti!</b>`
       )
       .join('\n');
 
     return {
       replyText:
-        `🔄 <b>Peresipka (Set ➔ Bitali Konversiyasi) Holati:</b>\n\n` +
-        (lines || '<i>Hozircha kunlik menyu kiritilmagan.</i>') +
-        `\n\n<i>Eslatma: Faqat bitali taomlar (Sho‘rva, Manti, Lag‘mon)da peresipka taqiqlangan.</i>`,
+        `🔄 <b>Peresipka va Qoldiq Holati (Osiyo & Ishonchli Taom):</b>\n\n` +
+        (peresipkaLines || '<i>Hozircha Setli menyu kiritilmagan.</i>') +
+        (bitaliOnlyShortages ? `\n\n⚠️ <b>Faqat Bittali Taomlarda Yetishmovchilik:</b>\n${bitaliOnlyShortages}` : '') +
+        `\n\n<i>Eslatma: Setli ro‘yxatda bo‘lmagan taomlar (Норин, Аччик ош, Sho‘rva...) faqat Bittali idishdan ayriladi va peresipka qilinmaydi.</i>`,
       keyboardMarkup: getFoodCalculatorKeyboardMarkup(isGroup),
     };
   }
@@ -1608,8 +1663,8 @@ async function processAdminConversationalMessage(
       // Bitali sale with peresipka check
       const bitaliBal = calculateBitaliRemainingBalance(food);
       if (bitaliBal < qty) {
-        const deficit = qty - bitaliBal;
-        if (!food.is_bitali_only && food.set_planned_count > 0 && !isIshonchBranch) {
+        const deficit = qty - Math.max(0, bitaliBal);
+        if (!food.is_bitali_only && food.set_planned_count > 0) {
           const setBal = calculateSetRemainingBalance(food);
           if (setBal >= deficit) {
             executePeresipka(food, deficit);
@@ -2487,9 +2542,9 @@ app.get('/api/production-plan/bom-report', (_req, res) => {
   if (restockRecommendations.length > 0) {
     aiManagerInsights.push(`${restockRecommendations.length} ta xomashyo/idish zaxirasi xavfli chegarada — xarid rejasi tuzish tavsiya etiladi.`);
   }
-  const totalPeresipkaNow = foodItems.reduce((s, f) => s + (f.replate_needed || 0), 0);
+  const totalPeresipkaNow = foodItems.reduce((s, f) => s + (f.replate_needed || 0) + (f.replate_to_set || 0), 0);
   if (totalPeresipkaNow > 0) {
-    aiManagerInsights.push(`Oshxonada ${totalPeresipkaNow} dona Setli ➔ Bittali peresipka bajarilmoqda.`);
+    aiManagerInsights.push(`Oshxonada ${totalPeresipkaNow} dona Setli ⇄ Bittali peresipka bajarilmoqda.`);
   }
 
   return res.json({
@@ -3040,27 +3095,38 @@ async function pollTelegramUpdates() {
                   { inline_keyboard: dButtons }
                 );
               } else if (cbData === 'fc_peresipka') {
-                if (isCbIshonch) {
-                  await sendTelegramMessage(
-                    cbChatId,
-                    `ℹ️ <b>Peresipka haqida:</b>\n\n"Ishonchli Taom" filiali faqat Bittali idish bilan ishlaydi. Peresipka faqat bosh oshxona (Osiyo Catering) ichida bajariladi.`,
-                    getFoodCalculatorKeyboardMarkup(cbIsGroup)
-                  );
-                } else {
-                  const lines = foodItems
-                    .filter((f) => !f.is_bitali_only)
-                    .map(
-                      (f) =>
-                        `• <b>${f.food_name}</b>: Set: <b>${calculateSetRemainingBalance(f)}</b> | Bitali: <b>${calculateBitaliRemainingBalance(f)}</b> | Peresipka: <b>${f.replate_needed || 0} ta</b>`
-                    )
-                    .join('\n');
+                const lines = foodItems
+                  .filter((f) => !f.is_bitali_only)
+                  .map((f) => {
+                    const sBal = calculateSetRemainingBalance(f);
+                    const bBal = calculateBitaliRemainingBalance(f);
+                    const pS2B = f.replate_needed || 0;
+                    const pB2S = f.replate_to_set || 0;
+                    const prepTag = [
+                      pS2B > 0 ? `Set➔Bit: <b>${pS2B}</b>` : '',
+                      pB2S > 0 ? `Bit➔Set: <b>${pB2S}</b>` : '',
+                    ].filter(Boolean).join(', ');
+                    const shortage =
+                      sBal < 0 || bBal < 0
+                        ? ` ⚠️ <b>Yetmayapti: ${Math.abs(Math.min(0, sBal) + Math.min(0, bBal))}</b>`
+                        : '';
+                    return `• <b>${f.food_name}</b>: Set: <b>${sBal}</b> | Bitali: <b>${bBal}</b>${prepTag ? ` | ${prepTag}` : ''}${shortage}`;
+                  })
+                  .join('\n');
 
-                  await sendTelegramMessage(
-                    cbChatId,
-                    `🔄 <b>Peresipka (Set ➔ Bitali) Holati:</b>\n\n${lines || '<i>Hozircha kunlik menyu kiritilmagan.</i>'}`,
-                    getFoodCalculatorKeyboardMarkup(cbIsGroup)
-                  );
-                }
+                const bitaliOnlyShortages = foodItems
+                  .filter((f) => f.is_bitali_only && calculateBitaliRemainingBalance(f) < 0)
+                  .map(
+                    (f) =>
+                      `• ⚠️ <b>${f.food_name}</b> (Faqat Bittali): <b>${Math.abs(calculateBitaliRemainingBalance(f))} ta yetmayapti!</b>`
+                  )
+                  .join('\n');
+
+                await sendTelegramMessage(
+                  cbChatId,
+                  `🔄 <b>Peresipka (Set ⇄ Bittali) Holati:</b>\n\n${lines || '<i>Hozircha Setli menyu kiritilmagan.</i>'}${bitaliOnlyShortages ? `\n\n⚠️ <b>Faqat Bittali Yetishmovchilik:</b>\n${bitaliOnlyShortages}` : ''}`,
+                  getFoodCalculatorKeyboardMarkup(cbIsGroup)
+                );
               } else if (cbData === 'fc_branches') {
                 const ishonchTotal = foodItems.reduce((s, f) => s + (f.ishonch_given_count || 0), 0);
                 if (isCbIshonch) {

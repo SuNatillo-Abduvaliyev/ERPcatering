@@ -17,6 +17,11 @@ import {
 } from 'lucide-react';
 import { FoodCalculatorItem, InventoryItem, KitchenUsageReport } from '../../types';
 import { getExpiringInventoryAlerts } from '../../utils/calculator';
+import {
+  calculateSetRemainingBalance,
+  calculateBitaliRemainingBalance,
+  calculateTotalCooked,
+} from '../../utils/foodCalculatorMath';
 import { getTashkentDateKey } from '../../utils/tashkentTime';
 
 interface ChefKitchenViewProps {
@@ -138,8 +143,15 @@ export const ChefKitchenView: React.FC<ChefKitchenViewProps> = ({
   const totalSetCount = displayFoods.reduce((acc, f) => acc + (f.set_planned_count || 0), 0);
   const totalSingleCount = displayFoods.reduce((acc, f) => acc + (f.single_planned_count || 0), 0) + soupCount;
 
-  // Check if peresipka is needed anywhere
-  const peresipkaAlerts = foods.filter((f) => (f.replate_needed || 0) > 0);
+  // Check if peresipka or food shortage is triggered anywhere
+  const peresipkaAlerts = foods.filter((f) => (f.replate_needed || 0) > 0 || (f.replate_to_set || 0) > 0);
+  const shortageAlerts = foods.filter((f) => {
+    if (calculateTotalCooked(f) <= 0) return false;
+    const setShort = !f.is_bitali_only && (f.set_planned_count || 0) > 0 && calculateSetRemainingBalance(f) < 0;
+    const bitShort = calculateBitaliRemainingBalance(f) < 0;
+    return setShort || bitShort;
+  });
+  const totalAlertCount = new Set([...peresipkaAlerts.map((f) => f.id), ...shortageAlerts.map((f) => f.id)]).size;
   const expiringAlerts = getExpiringInventoryAlerts(inventory, dateKey).filter(
     (e) => e.evaluation.status === 'expired' || e.evaluation.status === 'critical_soon'
   );
@@ -296,21 +308,42 @@ export const ChefKitchenView: React.FC<ChefKitchenViewProps> = ({
         </div>
       </div>
 
-      {/* Peresipka Alert Banner (If Any) */}
-      {peresipkaAlerts.length > 0 && (
+      {/* Peresipka & Shortage Alert Banner (If Any) */}
+      {totalAlertCount > 0 && (
         <div className="bg-rose-900 border-2 border-rose-600 rounded-2xl p-4 text-white shadow-md">
           <div className="flex items-center space-x-3">
             <AlertTriangle className="w-7 h-7 text-amber-300 shrink-0" />
             <div>
               <h3 className="text-base font-bold text-white">
-                🚨 DIQQAT OSHPAZ: Setli idishdan Bittaliga o‘tkazish (Peresipka) talab qilinmoqda!
+                🚨 DIQQAT OSHPAZ: Peresipka va Taom Yetishmovchiligi Signallari!
               </h3>
               <div className="text-xs text-rose-100 mt-1 space-y-1">
                 {peresipkaAlerts.map((f) => (
-                  <div key={f.id} className="font-semibold">
-                    • <b>{f.food_name}</b>: Setli idishdan <b>{f.replate_needed} dona</b> bittali idishga quyilsin!
-                  </div>
+                  <React.Fragment key={f.id}>
+                    {(f.replate_needed || 0) > 0 && (
+                      <div className="font-semibold">
+                        • <b>{f.food_name}</b>: Setli idishdan <b>{f.replate_needed} dona</b> bittali idishga o‘tkazilsin (Set ➔ Bittali)!
+                      </div>
+                    )}
+                    {(f.replate_to_set || 0) > 0 && (
+                      <div className="font-semibold">
+                        • <b>{f.food_name}</b>: Bittali idishdan <b>{f.replate_to_set} dona</b> setli idishga o‘tkazilsin (Bittali ➔ Setli)!
+                      </div>
+                    )}
+                  </React.Fragment>
                 ))}
+                {shortageAlerts.map((f) => {
+                  const setRem = !f.is_bitali_only && (f.set_planned_count || 0) > 0 ? calculateSetRemainingBalance(f) : 0;
+                  const bitRem = calculateBitaliRemainingBalance(f);
+                  return (
+                    <div key={`short-${f.id}`} className="font-bold text-amber-200">
+                      ⚠️ <b>{f.food_name}</b>: YETMAYAPTI (
+                      {setRem < 0 ? `Set: ${setRem}` : ''}
+                      {setRem < 0 && bitRem < 0 ? ', ' : ''}
+                      {bitRem < 0 ? `Bittali: ${bitRem}` : ''}) — Zudlik bilan menejerga xabar bering!
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -357,9 +390,9 @@ export const ChefKitchenView: React.FC<ChefKitchenViewProps> = ({
         >
           <RefreshCw className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
           <span className="truncate">3. Peresipka</span>
-          {peresipkaAlerts.length > 0 && (
+          {totalAlertCount > 0 && (
             <span className="bg-rose-500 text-white text-[10px] px-1.5 py-0.2 rounded-full">
-              {peresipkaAlerts.length}
+              {totalAlertCount}
             </span>
           )}
         </button>
@@ -681,18 +714,18 @@ export const ChefKitchenView: React.FC<ChefKitchenViewProps> = ({
           <div>
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <RefreshCw className="w-4 h-4 text-indigo-600" />
-              <span>Oshxona Peresipka Signallari (Set ➔ Bittali)</span>
+              <span>Oshxona Peresipka (Set ⇄ Bittali) va Yetishmovchilik Signallari</span>
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              Savdo zalida yoki filialda bittali idishdagi ovqat tugab qolsa, bot va menejer buyrug‘i bilan Setli idishdagi ovqat bittaliga o‘tkaziladi.
+              Setli va Bittali idishlar o‘rtasida ovqat yetmaganda avtomatik peresipka va qizil yetmayapti signali chiqadi.
             </p>
           </div>
 
-          {peresipkaAlerts.length === 0 ? (
+          {totalAlertCount === 0 ? (
             <div className="p-8 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
               <ShieldCheck className="w-10 h-10 text-emerald-500 mx-auto mb-2" />
               <div className="text-sm font-bold text-slate-800">
-                Hozirda faol peresipka signallari yo‘q
+                Hozirda faol peresipka yoki yetishmovchilik signallari yo‘q
               </div>
               <p className="text-xs text-slate-500 mt-1">
                 Barcha taomlar reja bo‘yicha o‘z idishlarida to‘g‘ri taqsimlanmoqda.
@@ -703,17 +736,31 @@ export const ChefKitchenView: React.FC<ChefKitchenViewProps> = ({
               {peresipkaAlerts.map((f) => (
                 <div
                   key={f.id}
-                  className="bg-rose-50 border-2 border-rose-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="bg-purple-50 border-2 border-purple-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div className="flex items-center space-x-3">
-                    <AlertTriangle className="w-6 h-6 text-rose-600 shrink-0" />
-                    <div>
-                      <div className="font-extrabold text-sm text-rose-950">
-                        {f.food_name}: {f.replate_needed} dona Setdan Bittaliga o‘tkazilsin
-                      </div>
-                      <div className="text-xs text-rose-800 mt-0.5">
-                        Zalda bittali idish tugadi. Setli idishdan bittaliga suzib bering.
-                      </div>
+                    <RefreshCw className="w-6 h-6 text-purple-600 shrink-0" />
+                    <div className="space-y-1">
+                      {(f.replate_needed || 0) > 0 && (
+                        <div>
+                          <div className="font-extrabold text-sm text-purple-950">
+                            {f.food_name}: {f.replate_needed} dona Setdan ➔ Bittaliga o‘tkazilsin
+                          </div>
+                          <div className="text-xs text-purple-800">
+                            Bittali idish tugadi. Setli idishdan bittaliga suzib bering.
+                          </div>
+                        </div>
+                      )}
+                      {(f.replate_to_set || 0) > 0 && (
+                        <div>
+                          <div className="font-extrabold text-sm text-indigo-950">
+                            {f.food_name}: {f.replate_to_set} dona Bittalidan ➔ Setliga o‘tkazilsin
+                          </div>
+                          <div className="text-xs text-indigo-800">
+                            Setli idish tugadi. Bittali idishdan setli idishga suzib bering.
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -729,6 +776,31 @@ export const ChefKitchenView: React.FC<ChefKitchenViewProps> = ({
                   </button>
                 </div>
               ))}
+
+              {shortageAlerts.map((f) => {
+                const setRem = !f.is_bitali_only && (f.set_planned_count || 0) > 0 ? calculateSetRemainingBalance(f) : 0;
+                const bitRem = calculateBitaliRemainingBalance(f);
+                return (
+                  <div
+                    key={`tab-short-${f.id}`}
+                    className="bg-rose-50 border-2 border-rose-400 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center space-x-3">
+                      <AlertTriangle className="w-6 h-6 text-rose-600 shrink-0" />
+                      <div>
+                        <div className="font-extrabold text-sm text-rose-950">
+                          ⚠️ {f.food_name}: TAOM YETMAYAPTI!
+                        </div>
+                        <div className="text-xs text-rose-800 mt-0.5">
+                          {setRem < 0 ? `Setli qoldiq: ${setRem} ta` : ''}
+                          {setRem < 0 && bitRem < 0 ? ' • ' : ''}
+                          {bitRem < 0 ? `Bittali qoldiq: ${bitRem} ta` : ''}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
