@@ -27,7 +27,8 @@ function hasWholeWord(text: string, word: string): boolean {
 
 function stripDecorations(str: string): string {
   return str
-    .replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u200D\uFE0F✅✔️❤️❌⛔️🙅‍♀️🙅‍♂️]/gu, ' ')
+    .replace(/[0-9#*]\uFE0F?\u20E3/gu, ' ')
+    .replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u200D\uFE0F\u20E3✅✔️❤️❌⛔️🙅‍♀️🙅‍♂️]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }

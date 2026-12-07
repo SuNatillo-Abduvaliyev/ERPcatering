@@ -274,10 +274,15 @@ function resolveCanonicalFoodId(query: string): string | null {
   return candidates[0]?.foodId || null;
 }
 
+function stripEmojisAndKeycaps(raw: string): string {
+  return raw
+    .replace(/[0-9#*]\uFE0F?\u20E3/gu, ' ')
+    .replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u200D\uFE0F\u20E3❤️✅✔️🙅‍♀️🙅‍♂️]/gu, ' ');
+}
+
 function cleanLavkaGroupTitle(rawAfterMatch: string): string {
-  // Remove emojis, flags, trailing single-letter courier markers (like "✅a", "✅B"), punctuation, container hints
-  let cleaned = rawAfterMatch
-    .replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u200D\uFE0F❤️✅✔️🙅‍♀️🙅‍♂️]/gu, ' ')
+  // Remove emojis, keycaps, flags, trailing single-letter courier markers (like "✅a", "✅B"), punctuation, container hints
+  let cleaned = stripEmojisAndKeycaps(rawAfterMatch)
     .replace(/\(\s*(?:lavka|лавка|chakk?a\s*savdo|mahalla|bitali\s*idishda|bittali\s*idishda|setli\s*idishda)\s*\)/gi, ' ')
     .replace(/\b(?:lavka|лавка)\b/gi, ' ')
     .replace(/[:#\-_]/g, ' ')
@@ -343,9 +348,7 @@ export function parseRawGroupOrderMessage(
 
     if (orderMatch && !orderNumber) {
       orderNumber = `Zakaz #${orderMatch[1]}`;
-      const afterMatch = line
-        .replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u200D\uFE0F❤️✅✔️🙅‍♀️🙅‍♂️]/gu, ' ')
-        .replace(orderMatch[0], '')
+      const afterMatch = stripEmojisAndKeycaps(line.replace(orderMatch[0], ''))
         .replace(/\(\s*(?:lavka|лавка|chakk?a\s*savdo|mahalla)\s*\)/gi, '')
         .replace(/[#:\-_]/g, ' ')
         .replace(/\s+/g, ' ')
@@ -430,9 +433,7 @@ export function parseRawGroupOrderMessage(
     }
 
     // 5. Check for Dish and Quantity (e.g. "Jarkop 3", "Osh 2", "Кфс х1", "1 та лангет", "Shorva 1🍲")
-    const cleanLine = strippedContainerLine
-      .replace(/@[a-zA-Z0-9_]{3,32}/g, ' ')
-      .replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u200D\uFE0F❤️✅✔️🙅‍♀️🙅‍♂️]/gu, ' ')
+    const cleanLine = stripEmojisAndKeycaps(strippedContainerLine.replace(/@[a-zA-Z0-9_]{3,32}/g, ' '))
       .replace(/\s+/g, ' ')
       .trim();
     if (!cleanLine) continue;

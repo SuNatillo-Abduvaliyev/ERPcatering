@@ -12,9 +12,17 @@ import {
   Order,
   ProductionForecast,
   OrderPaymentStatus,
+  FoodCalculatorItem,
 } from '../types';
 import { ParsedDailyMenuResult } from './menuParser';
 import { getTashkentDateKey } from './tashkentTime';
+import {
+  calculateBitaliRemainingBalance,
+  calculateDispatchedOrSold,
+  calculateMainKitchenRemainingStock,
+  calculateSetRemainingBalance,
+  calculateTotalCooked,
+} from './foodCalculatorMath';
 
 // ==============================================================================
 // CATERING ERP MATEMATIKA VA AI ZANJIRI KALKULYATORI (calculator.ts)
@@ -884,4 +892,368 @@ export function buildErpChainAlerts(params: {
   }
 
   return alerts;
+}
+
+// ==============================================================================
+// MANAGER KUNLIK HISOBOT (SANA TANLASH ORQALI: SOTUV, HARAJAT, SARF, QOLDIQ)
+// ==============================================================================
+
+/**
+ * Turli formatdagi vaqt belgilaridan Asia/Tashkent YYYY-MM-DD sanasini ajratib oladi.
+ */
+export function extractTashkentDateKeyFromTimestamp(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  // Aniq sana ko'rinishida ("2026-12-08")
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return trimmed;
+  }
+
+  // ISO timestamp bilan timezone offset ("Z" yoki "+05:00" / "-05:00") -> Tashkentga o'tkazamiz
+  if (/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)) {
+    const ms = Date.parse(trimmed);
+    if (!Number.isNaN(ms)) {
+      return getTashkentDateKey(new Date(ms));
+    }
+  }
+
+  // Lokal "YYYY-MM-DD HH:mm" yoki "YYYY-MM-DDTHH:mm"
+  const prefixMatch = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (prefixMatch) {
+    return prefixMatch[1];
+  }
+
+  const parsedMs = Date.parse(trimmed);
+  if (!Number.isNaN(parsedMs)) {
+    return getTashkentDateKey(new Date(parsedMs));
+  }
+  return null;
+}
+
+export interface DailyDishStockRow {
+  foodId: string;
+  foodName: string;
+  plannedTotal: number;
+  setPlanned: number;
+  singlePlanned: number;
+  soldTotal: number;
+  setSold: number;
+  singleSold: number;
+  ishonchGiven: number;
+  mahallaGiven: number;
+  lavkaGiven: number;
+  replateNeeded: number;
+  remainingTotal: number;
+  setRemaining: number;
+  singleRemaining: number;
+  revenueEstimate: number;
+}
+
+export interface DailyManagerReport {
+  dateKey: string;
+  sales: {
+    totalOrdersCount: number;
+    groupOrdersCount: number;
+    corporateOrdersCount: number;
+    osiyoOrdersCount: number;
+    ishonchOrdersCount: number;
+    soldPortionsFromOrders: number;
+    soldPortionsFromKitchen: number;
+    totalSoldPortions: number;
+    channelPortions: {
+      chaka_savdo: number;
+      lavka: number;
+      mahalla: number;
+      ishonch: number;
+      corporate: number;
+    };
+    collectedCash: number;
+    collectedCard: number;
+    collectedBank: number;
+    collectedTotal: number;
+    expectedPendingIncome: number;
+    activeDebtTotal: number;
+    totalOrderedValue: number;
+    groupOrders: GroupOrder[];
+    corporateOrders: Order[];
+  };
+  expenses: {
+    purchaseExpense: number;
+    operationalExpense: number;
+    totalExpense: number;
+    transactions: CashTransaction[];
+  };
+  usage: {
+    reportStatus: 'none' | 'draft' | 'pending_approval' | 'approved' | 'returned';
+    report: KitchenUsageReport | null;
+    itemsCount: number;
+    dishesProducedCount: number;
+    totalCogsCost: number;
+    items: KitchenUsageReportItem[];
+  };
+  remaining: {
+    totalPlannedCooked: number;
+    totalSoldOrDispatched: number;
+    totalKitchenRemaining: number;
+    totalPeresipka: number;
+    netCashProfit: number;
+    netAfterUsageCogs: number;
+    dishRows: DailyDishStockRow[];
+  };
+}
+
+export function computeDailyManagerReport(params: {
+  dateKey: string;
+  transactions: CashTransaction[];
+  groupOrders: GroupOrder[];
+  orders?: Order[];
+  kitchenUsageReports?: KitchenUsageReport[];
+  inventory?: InventoryItem[];
+  dayFoods?: FoodCalculatorItem[];
+  dayPlanGroupOrders?: GroupOrder[];
+}): DailyManagerReport {
+  const {
+    dateKey,
+    transactions,
+    groupOrders,
+    orders = [],
+    kitchenUsageReports = [],
+    inventory = [],
+    dayFoods = [],
+    dayPlanGroupOrders = [],
+  } = params;
+
+  // 1. Tanlangan sanaga tegishli guruh va korporativ buyurtmalarni birlashtiramiz (dublikatsiz)
+  const mergedGroupMap = new Map<string, GroupOrder>();
+  for (const g of dayPlanGroupOrders) {
+    if (g && g.id) {
+      mergedGroupMap.set(g.id, g);
+    }
+  }
+  for (const g of groupOrders) {
+    if (!g || !g.id) continue;
+    const gDate = extractTashkentDateKeyFromTimestamp(g.createdAt);
+    if (gDate === dateKey || mergedGroupMap.has(g.id)) {
+      mergedGroupMap.set(g.id, g);
+    }
+  }
+
+  const dayGroupOrders = Array.from(mergedGroupMap.values()).filter((o) => {
+    if (o.status === 'cancelled') return false;
+    if (!o.createdAt) return true;
+    const dKey = extractTashkentDateKeyFromTimestamp(o.createdAt);
+    return dKey === dateKey || dayPlanGroupOrders.some((p) => p.id === o.id);
+  });
+
+  const dayCorporateOrders = orders.filter((o) => {
+    if (o.status === 'cancelled') return false;
+    const dKey = o.event_date || extractTashkentDateKeyFromTimestamp(o.created_at);
+    return dKey === dateKey;
+  });
+
+  // 2. Tanlangan sanadagi kassa tranzaksiyalari (Kirim va Harajat)
+  const dayTransactions = transactions.filter(
+    (tx) => extractTashkentDateKeyFromTimestamp(tx.timestamp) === dateKey
+  );
+
+  const dayKpi = computeFinanceKpiSummary({
+    transactions: dayTransactions,
+    groupOrders: dayGroupOrders,
+    orders: dayCorporateOrders,
+    kitchenUsageReports: [],
+    inventory,
+  });
+
+  const expenseTransactions = dayTransactions.filter((tx) => {
+    const isIncome =
+      tx.type === 'order_income' ||
+      tx.type === 'debt_collection' ||
+      tx.category === 'savdo' ||
+      tx.category === 'debt_collection' ||
+      tx.category === 'custom_income';
+    return !isIncome;
+  });
+
+  // 3. Kanallar va filiallar kesimida sotuv
+  const channelPortions = {
+    chaka_savdo: 0,
+    lavka: 0,
+    mahalla: 0,
+    ishonch: 0,
+    corporate: 0,
+  };
+
+  let osiyoOrdersCount = 0;
+  let ishonchOrdersCount = 0;
+  let groupSoldPortions = 0;
+  let totalOrderedValue = 0;
+
+  for (const gOrd of dayGroupOrders) {
+    const qty = gOrd.totalQuantity || 0;
+    groupSoldPortions += qty;
+    totalOrderedValue += gOrd.totalAmount || 0;
+
+    if (gOrd.branch === 'ishonch' || gOrd.channel === 'ishonch') {
+      ishonchOrdersCount += 1;
+      channelPortions.ishonch += qty;
+    } else {
+      osiyoOrdersCount += 1;
+      if (gOrd.channel === 'lavka') channelPortions.lavka += qty;
+      else if (gOrd.channel === 'mahalla') channelPortions.mahalla += qty;
+      else channelPortions.chaka_savdo += qty;
+    }
+  }
+
+  let corporatePortions = 0;
+  for (const cOrd of dayCorporateOrders) {
+    corporatePortions += cOrd.total_portions || 0;
+    totalOrderedValue += cOrd.final_amount || 0;
+    channelPortions.corporate += cOrd.total_portions || 0;
+  }
+
+  // 4. Oshxona sarfi hisoboti (BOM Usage Report)
+  const dayUsageReport = kitchenUsageReports.find((r) => r.date === dateKey) || null;
+  const usageItems = dayUsageReport?.items || [];
+  const totalCogsCost = dayUsageReport
+    ? typeof dayUsageReport.total_cogs_cost === 'number' && dayUsageReport.total_cogs_cost > 0
+      ? dayUsageReport.total_cogs_cost
+      : calculateUsageReportCogs(usageItems, inventory)
+    : 0;
+
+  // 5. Taomlar bo'yicha qoldiq va pishirilgan/sotilgan balans (Setli / Bittali)
+  const dishRows: DailyDishStockRow[] = [];
+  if (dayFoods.length > 0) {
+    for (const f of dayFoods) {
+      const setPlanned = (f.set_planned_count || 0) + (f.set_excess_count || 0);
+      const singlePlanned = (f.single_planned_count || 0) + (f.single_excess_count || 0);
+      const plannedTotal = calculateTotalCooked(f);
+      const soldTotal = calculateDispatchedOrSold(f);
+      const remainingTotal = calculateMainKitchenRemainingStock(f);
+      const branchSold =
+        (f.ishonch_given_count || 0) + (f.mahalla_given_count || 0) + (f.lavka_given_count || 0);
+      const revenueEstimate =
+        (f.set_sold_count || 0) * (f.unit_price_set || 0) +
+        ((f.single_sold_count || 0) + branchSold) * (f.unit_price_single || 0);
+
+      dishRows.push({
+        foodId: f.id,
+        foodName: f.food_name,
+        plannedTotal,
+        setPlanned,
+        singlePlanned,
+        soldTotal,
+        setSold: f.set_sold_count || 0,
+        singleSold: f.single_sold_count || 0,
+        ishonchGiven: f.ishonch_given_count || 0,
+        mahallaGiven: f.mahalla_given_count || 0,
+        lavkaGiven: f.lavka_given_count || 0,
+        replateNeeded: f.replate_needed || 0,
+        remainingTotal,
+        setRemaining: calculateSetRemainingBalance(f),
+        singleRemaining: calculateBitaliRemainingBalance(f),
+        revenueEstimate,
+      });
+    }
+  } else if (dayGroupOrders.length > 0) {
+    // Menyu kiritilmagan kunda zakazlar bo'lsa, manfiy qoldiqni ko'rsatamiz
+    const fallbackMap = new Map<string, DailyDishStockRow>();
+    for (const gOrd of dayGroupOrders) {
+      const ch = gOrd.channel || (gOrd.branch === 'ishonch' ? 'ishonch' : 'chaka_savdo');
+      for (const it of gOrd.items || []) {
+        const key = it.foodId || it.foodName.toLowerCase();
+        const existing = fallbackMap.get(key) || {
+          foodId: it.foodId || key,
+          foodName: it.foodName,
+          plannedTotal: 0,
+          setPlanned: 0,
+          singlePlanned: 0,
+          soldTotal: 0,
+          setSold: 0,
+          singleSold: 0,
+          ishonchGiven: 0,
+          mahallaGiven: 0,
+          lavkaGiven: 0,
+          replateNeeded: 0,
+          remainingTotal: 0,
+          setRemaining: 0,
+          singleRemaining: 0,
+          revenueEstimate: 0,
+        };
+        existing.soldTotal += it.quantity;
+        existing.remainingTotal -= it.quantity;
+        existing.revenueEstimate += it.totalPrice || 0;
+        if (it.containerType === 'set') {
+          existing.setSold += it.quantity;
+          existing.setRemaining -= it.quantity;
+        } else {
+          if (ch === 'ishonch') existing.ishonchGiven += it.quantity;
+          else if (ch === 'mahalla') existing.mahallaGiven += it.quantity;
+          else if (ch === 'lavka') existing.lavkaGiven += it.quantity;
+          else existing.singleSold += it.quantity;
+          existing.singleRemaining -= it.quantity;
+        }
+        fallbackMap.set(key, existing);
+      }
+    }
+    dishRows.push(...Array.from(fallbackMap.values()));
+  }
+
+  const totalPlannedCooked = dishRows.reduce((s, r) => s + r.plannedTotal, 0);
+  const soldPortionsFromKitchen = dishRows.reduce((s, r) => s + r.soldTotal, 0);
+  const totalKitchenRemaining = dishRows.reduce((s, r) => s + r.remainingTotal, 0);
+  const totalPeresipka = dishRows.reduce((s, r) => s + r.replateNeeded, 0);
+  const soldPortionsFromOrders = groupSoldPortions + corporatePortions;
+  const totalSoldPortions = Math.max(soldPortionsFromKitchen, groupSoldPortions) + corporatePortions;
+
+  const netCashProfit = dayKpi.collectedTotal - dayKpi.totalExpense;
+  const netAfterUsageCogs = netCashProfit - totalCogsCost;
+
+  return {
+    dateKey,
+    sales: {
+      totalOrdersCount: dayGroupOrders.length + dayCorporateOrders.length,
+      groupOrdersCount: dayGroupOrders.length,
+      corporateOrdersCount: dayCorporateOrders.length,
+      osiyoOrdersCount,
+      ishonchOrdersCount,
+      soldPortionsFromOrders,
+      soldPortionsFromKitchen,
+      totalSoldPortions,
+      channelPortions,
+      collectedCash: dayKpi.collectedCash,
+      collectedCard: dayKpi.collectedCard,
+      collectedBank: dayKpi.collectedBank,
+      collectedTotal: dayKpi.collectedTotal,
+      expectedPendingIncome: dayKpi.expectedPendingIncome,
+      activeDebtTotal: dayKpi.activeDebtTotal,
+      totalOrderedValue,
+      groupOrders: dayGroupOrders,
+      corporateOrders: dayCorporateOrders,
+    },
+    expenses: {
+      purchaseExpense: dayKpi.purchaseExpense,
+      operationalExpense: dayKpi.operationalExpense,
+      totalExpense: dayKpi.totalExpense,
+      transactions: expenseTransactions,
+    },
+    usage: {
+      reportStatus: dayUsageReport ? dayUsageReport.status : 'none',
+      report: dayUsageReport,
+      itemsCount: usageItems.length,
+      dishesProducedCount: dayUsageReport?.dishes_produced?.length || 0,
+      totalCogsCost,
+      items: usageItems,
+    },
+    remaining: {
+      totalPlannedCooked,
+      totalSoldOrDispatched: soldPortionsFromKitchen,
+      totalKitchenRemaining,
+      totalPeresipka,
+      netCashProfit,
+      netAfterUsageCogs,
+      dishRows,
+    },
+  };
 }

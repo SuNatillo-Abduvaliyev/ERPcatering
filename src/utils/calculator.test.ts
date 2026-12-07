@@ -18,8 +18,20 @@ import {
   computeTomorrowInventoryReadiness,
   computeFinanceKpiSummary,
   buildErpChainAlerts,
+  extractTashkentDateKeyFromTimestamp,
+  computeDailyManagerReport,
 } from './calculator';
-import { CashTransaction, Dish, GroupOrder, InventoryItem, KitchenUsageReport, MeasurementUnit, ProductionForecast, Recipe } from '../types';
+import {
+  CashTransaction,
+  Dish,
+  FoodCalculatorItem,
+  GroupOrder,
+  InventoryItem,
+  KitchenUsageReport,
+  MeasurementUnit,
+  ProductionForecast,
+  Recipe,
+} from '../types';
 
 test('convertUnit converts kg to g, l to ml, and pack sizes cleanly', () => {
   assert.equal(convertUnit(1.5, 'kg', 'g'), 1500);
@@ -409,4 +421,154 @@ test('computeFinanceKpiSummary separates cash, card, expected pending, debt, and
   assert.ok(alerts.some((a) => a.id === 'alert_chef_expiring_stock'));
   assert.ok(alerts.some((a) => a.id === 'alert_chef_usage_missing'));
   assert.equal(calculateUsageReportCogs([{ ingredient_id: 'i1', ingredient_name: 'Tovuq', planned_quantity: 2, actual_quantity: 2, unit: 'kg', variance_quantity: 0, variance_status: 'exact', current_stock_snapshot: 5 }], [{ id: 'i1', name: 'Tovuq', category: 'meat', current_stock: 5, unit: 'kg', min_stock_alert: 2, avg_purchase_price: 45000 }]), 90000);
+});
+
+test('extractTashkentDateKeyFromTimestamp & computeDailyManagerReport isolate Harajat, Sarf, Qoldiq, Sotuv by selected date', () => {
+  // 2026-12-07T20:30:00Z is 2026-12-08 01:30 Asia/Tashkent (+05:00)
+  assert.equal(extractTashkentDateKeyFromTimestamp('2026-12-07T20:30:00Z'), '2026-12-08');
+  assert.equal(extractTashkentDateKeyFromTimestamp('2026-12-07 14:15'), '2026-12-07');
+
+  const transactions: CashTransaction[] = [
+    {
+      id: 'tx_dec7_exp',
+      idempotency_key: 'K1',
+      type: 'purchase_expense',
+      category: 'zakup',
+      amount: 120000,
+      payment_method: 'cash',
+      performed_by: 'Manager',
+      description: 'Go‘sht xaridi 7-dekabr',
+      timestamp: '2026-12-07 09:00',
+    },
+    {
+      id: 'tx_dec8_opex',
+      idempotency_key: 'K2',
+      type: 'operational_expense',
+      category: 'harajat_transport',
+      amount: 50000,
+      payment_method: 'cash',
+      performed_by: 'Manager',
+      description: 'Kuryer benzini 8-dekabr',
+      timestamp: '2026-12-07T21:00:00Z', // 2026-12-08 02:00 Tashkent
+    },
+  ];
+
+  const groupOrders: GroupOrder[] = [
+    {
+      id: 'ord_dec7',
+      orderNumber: 'Zakaz #10',
+      branch: 'osiyo',
+      channel: 'lavka',
+      paymentStatus: 'paid_cash',
+      paidAmount: 90000,
+      clientPhone: '901112233',
+      targetTime: '12:30',
+      items: [{ foodId: 'food_perzola', foodName: 'Перзола (Perzola)', quantity: 2, unitPrice: 45000, totalPrice: 90000, containerType: 'single' }],
+      totalQuantity: 2,
+      totalAmount: 90000,
+      status: 'new',
+      rawText: 'Perzola 2',
+      createdAt: '2026-12-07T10:00:00Z',
+    },
+    {
+      id: 'ord_dec8',
+      orderNumber: 'Zakaz #50',
+      branch: 'osiyo',
+      channel: 'chaka_savdo',
+      paymentStatus: 'paid_card',
+      paidAmount: 1125000,
+      clientPhone: '990008558',
+      targetTime: '13:30',
+      items: [{ foodId: 'food_perzola', foodName: 'Перзола (Perzola)', quantity: 25, unitPrice: 45000, totalPrice: 1125000, containerType: 'single' }],
+      totalQuantity: 25,
+      totalAmount: 1125000,
+      status: 'new',
+      rawText: 'Perzola 25',
+      createdAt: '2026-12-07T20:30:00Z', // 2026-12-08 Tashkent!
+    },
+  ];
+
+  const usageReports: KitchenUsageReport[] = [
+    {
+      id: 'usage_dec8',
+      date: '2026-12-08',
+      status: 'approved',
+      idempotency_key: 'U_DEC8',
+      is_stock_deducted: true,
+      dishes_produced: [{ dish_id: 'd1', dish_name: 'Perzola', portions_produced: 45, recipe_id: 'r1', recipe_version: 1 }],
+      items: [
+        {
+          ingredient_id: 'inv_meat',
+          ingredient_name: 'Go‘sht',
+          planned_quantity: 10,
+          actual_quantity: 10,
+          unit: 'kg',
+          variance_quantity: 0,
+          variance_status: 'exact',
+          current_stock_snapshot: 50,
+        },
+      ],
+      total_cogs_cost: 420000,
+      submitted_by_id: 'chef1',
+      submitted_by_name: 'Bosh Oshpaz',
+      created_at: '2026-12-08 18:00',
+      updated_at: '2026-12-08 18:00',
+    },
+  ];
+
+  const dec8Foods: FoodCalculatorItem[] = [
+    {
+      id: 'food_perzola',
+      food_name: 'Перзола (Perzola)',
+      set_planned_count: 15,
+      single_planned_count: 30,
+      set_excess_count: 0,
+      single_excess_count: 0,
+      set_sold_count: 0,
+      single_sold_count: 25,
+      ishonch_given_count: 0,
+      mahalla_given_count: 0,
+      lavka_given_count: 0,
+      replate_needed: 0,
+      unit_price_set: 55000,
+      unit_price_single: 45000,
+      is_bitali_only: false,
+    },
+  ];
+
+  const dec8Report = computeDailyManagerReport({
+    dateKey: '2026-12-08',
+    transactions,
+    groupOrders,
+    kitchenUsageReports: usageReports,
+    dayFoods: dec8Foods,
+  });
+
+  assert.equal(dec8Report.sales.totalOrdersCount, 1);
+  assert.equal(dec8Report.sales.totalSoldPortions, 25);
+  assert.equal(dec8Report.sales.collectedCard, 1125000);
+  assert.equal(dec8Report.expenses.operationalExpense, 50000);
+  assert.equal(dec8Report.expenses.purchaseExpense, 0);
+  assert.equal(dec8Report.usage.reportStatus, 'approved');
+  assert.equal(dec8Report.usage.totalCogsCost, 420000);
+  assert.equal(dec8Report.remaining.totalPlannedCooked, 45);
+  assert.equal(dec8Report.remaining.totalSoldOrDispatched, 25);
+  assert.equal(dec8Report.remaining.totalKitchenRemaining, 20);
+  assert.equal(dec8Report.remaining.netCashProfit, 1075000);
+
+  const dec7Report = computeDailyManagerReport({
+    dateKey: '2026-12-07',
+    transactions,
+    groupOrders,
+    kitchenUsageReports: usageReports,
+    dayFoods: [],
+  });
+
+  assert.equal(dec7Report.sales.totalOrdersCount, 1);
+  assert.equal(dec7Report.sales.channelPortions.lavka, 2);
+  assert.equal(dec7Report.sales.collectedCash, 90000);
+  assert.equal(dec7Report.expenses.purchaseExpense, 120000);
+  assert.equal(dec7Report.usage.reportStatus, 'none');
+  // Menu yo'q bo'lsa zakazlardan manfiy qoldiq hisoblanadi
+  assert.equal(dec7Report.remaining.totalKitchenRemaining, -2);
 });

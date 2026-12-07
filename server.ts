@@ -53,6 +53,7 @@ import {
 import {
   loadStateFromFirestore,
   saveStateToFirestore,
+  subscribeDailyProductionPlan,
   saveGroupOrderToFirestore,
   saveGroupOrderPaymentStatusToFirestore,
   loadLavkaWeeklyHistoryFromFirestore,
@@ -71,6 +72,7 @@ import {
   savePendingTomorrowMenuToFirestore,
   loadPendingTomorrowMenuFromFirestore,
   clearPendingTomorrowMenuFromFirestore,
+  StoredFoodCalculatorPlan,
 } from './src/services/foodCalculatorStorage';
 import {
   isTelegramUserAuthorized,
@@ -133,12 +135,13 @@ const SHOULD_RUN_TELEGRAM_POLLING =
   process.env.DISABLE_TELEGRAM_POLLING !== 'true' &&
   (!IS_AI_STUDIO_SANDBOX || process.env.ENABLE_TELEGRAM_POLLING_IN_DEV === 'true');
 const RAW_APP_URL =
+  process.env.RENDER_EXTERNAL_URL ||
   process.env.SHARED_APP_URL ||
   process.env.PUBLIC_APP_URL ||
   process.env.APP_URL ||
   'https://ais-pre-gcxhovtmde6zhcgayybnot-73990380390.asia-southeast1.run.app';
 // Mini App URL manzili doimo ochiq (public) HTTPS domen bo'lishini ta'minlaymiz
-let dynamicPublicAppUrl = RAW_APP_URL.replace('https://ais-dev-', 'https://ais-pre-');
+let dynamicPublicAppUrl = RAW_APP_URL.replace('https://ais-dev-', 'https://ais-pre-').replace(/\/+$/, '');
 const APP_PUBLIC_URL = dynamicPublicAppUrl;
 
 let telegramAccessConfig: TelegramAccessConfig = {
@@ -149,6 +152,33 @@ let telegramAccessConfig: TelegramAccessConfig = {
   updated_at: new Date().toISOString(),
 };
 
+async function syncTelegramMenuButton(baseUrl: string) {
+  if (!SHOULD_RUN_TELEGRAM_POLLING || !HAS_BOT_TOKEN) return;
+  const cleanBase = baseUrl.replace(/\/+$/, '');
+  if (!cleanBase.startsWith('https://') || cleanBase.includes('ais-dev-')) return;
+  try {
+    const miniAppUrl = `${cleanBase}/miniapp`;
+    const res = await fetch(`${TELEGRAM_API_BASE}/setChatMenuButton`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        menu_button: {
+          type: 'web_app',
+          text: 'Food Calculator',
+          web_app: { url: miniAppUrl },
+        },
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      console.log(`📱 [Telegram] Menu Button Mini App havolasi yangilandi: ${miniAppUrl}`);
+    }
+  } catch {
+    // Non-fatal startup check
+  }
+}
+
 // Serverga tashqi domendan murojaat kelganda avtomatik ravishda public Mini App URL ni yangilaymiz
 app.use((req, _res, next) => {
   const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
@@ -157,6 +187,7 @@ app.use((req, _res, next) => {
     if (dynamicPublicAppUrl !== detected) {
       dynamicPublicAppUrl = detected;
       savePublicAppUrlToFirestore(detected).catch(() => {});
+      void syncTelegramMenuButton(detected);
       console.log(`🌐 [Server] Yangi public Mini App URL aniqlandi va saqlandi: ${detected}`);
     }
   }
@@ -213,6 +244,66 @@ initCounterOutput();
 // ============================================================================
 // 1.1 FIRESTORE PERSISTENCE & HYDRATION
 // ============================================================================
+let lastLocalMutationAtMs = 0;
+let unsubscribeDailyPlan: (() => void) | null = null;
+
+function applyRemotePlanSnapshot(stored: StoredFoodCalculatorPlan) {
+  if (Array.isArray(stored.foods)) {
+    foodItems = stored.foods;
+  }
+  if (Array.isArray(stored.group_orders)) {
+    groupOrders = stored.group_orders;
+  }
+  if (stored.last_kollektiv_menu !== undefined) {
+    lastKollektivMenu = stored.last_kollektiv_menu;
+  }
+  if (Array.isArray(stored.branch_transfers)) {
+    branchTransfers = stored.branch_transfers;
+  }
+  if (Array.isArray(stored.counter_logs)) {
+    counterLogs = stored.counter_logs;
+  }
+  initCounterOutput();
+}
+
+function attachDailyPlanSubscription(dateKey: string) {
+  if (unsubscribeDailyPlan) {
+    unsubscribeDailyPlan();
+    unsubscribeDailyPlan = null;
+  }
+  unsubscribeDailyPlan = subscribeDailyProductionPlan(dateKey, (remotePlan) => {
+    if (!remotePlan || remotePlan.date !== activeServerDateKey) return;
+    const remoteMs = remotePlan.updated_at ? Date.parse(remotePlan.updated_at) : 0;
+    const remoteHasMenu =
+      Array.isArray(remotePlan.foods) && remotePlan.foods.some((f) => calculateTotalCooked(f) > 0);
+    const localHasMenu = foodItems.some((f) => calculateTotalCooked(f) > 0);
+    const isRemoteNewer = Number.isFinite(remoteMs) && remoteMs > lastLocalMutationAtMs + 50;
+
+    if (isRemoteNewer || (!localHasMenu && remoteHasMenu && lastLocalMutationAtMs === 0)) {
+      lastLocalMutationAtMs = Number.isFinite(remoteMs) ? remoteMs : Date.now();
+      applyRemotePlanSnapshot(remotePlan);
+      console.log(
+        `🔄 [Firestore Sync] ${dateKey} uchun yangilangan menyu/zakazlar qabul qilindi (taomlar: ${foodItems.length}, zakazlar: ${groupOrders.length}).`
+      );
+    }
+  });
+}
+
+async function syncTodayStateFromFirestoreIfEmpty(todayKey: string) {
+  if (foodItems.length > 0 && lastLocalMutationAtMs > 0) return;
+  const stored = await loadStateFromFirestore(todayKey);
+  if (!stored) return;
+  const remoteMs = stored.updated_at ? Date.parse(stored.updated_at) : 0;
+  const remoteHasFoods = Array.isArray(stored.foods) && stored.foods.length > 0;
+  if (
+    (Number.isFinite(remoteMs) && remoteMs > lastLocalMutationAtMs + 50) ||
+    (foodItems.length === 0 && remoteHasFoods)
+  ) {
+    lastLocalMutationAtMs = Number.isFinite(remoteMs) ? remoteMs : Date.now();
+    applyRemotePlanSnapshot(stored);
+  }
+}
+
 async function persistCurrentState() {
   try {
     const todayKey = getTashkentDateKey();
@@ -222,6 +313,7 @@ async function persistCurrentState() {
       return s + (f.set_sold_count || 0) * (f.unit_price_set || 0) + (f.single_sold_count || 0) * (f.unit_price_single || 0);
     }, 0);
 
+    lastLocalMutationAtMs = Date.now();
     await saveStateToFirestore({
       id: todayKey,
       date: todayKey,
@@ -235,7 +327,7 @@ async function persistCurrentState() {
       branch_transfers: branchTransfers,
       counter_logs: counterLogs,
       counter_output: counterOutput,
-      updated_at: new Date().toISOString(),
+      updated_at: new Date(lastLocalMutationAtMs).toISOString(),
     });
   } catch (err: any) {
     console.warn('[Firestore] persistCurrentState ogohlantirish:', err.message);
@@ -302,19 +394,21 @@ async function applyPendingTomorrowMenuIfApplicable(targetDateKey: string): Prom
 
 async function ensureCurrentTashkentDayLoaded() {
   const currentKey = getTashkentDateKey();
-  if (currentKey === activeServerDateKey) return;
+  if (currentKey === activeServerDateKey) {
+    await syncTodayStateFromFirestoreIfEmpty(currentKey);
+    return;
+  }
 
   console.log(`🗓️ [Sana almashdi] ${activeServerDateKey} ➔ ${currentKey} (Asia/Tashkent)`);
   activeServerDateKey = currentKey;
+  lastLocalMutationAtMs = 0;
+  attachDailyPlanSubscription(currentKey);
 
   const storedToday = await loadStateFromFirestore(currentKey);
   if (storedToday && Array.isArray(storedToday.foods) && storedToday.foods.length > 0) {
-    foodItems = storedToday.foods;
-    groupOrders = Array.isArray(storedToday.group_orders) ? storedToday.group_orders : [];
-    lastKollektivMenu = storedToday.last_kollektiv_menu ?? null;
-    branchTransfers = Array.isArray(storedToday.branch_transfers) ? storedToday.branch_transfers : [];
-    counterLogs = Array.isArray(storedToday.counter_logs) ? storedToday.counter_logs : [];
-    initCounterOutput();
+    const remoteMs = storedToday.updated_at ? Date.parse(storedToday.updated_at) : Date.now();
+    lastLocalMutationAtMs = Number.isFinite(remoteMs) ? remoteMs : Date.now();
+    applyRemotePlanSnapshot(storedToday);
     return;
   }
 
@@ -355,8 +449,15 @@ async function hydrateStateFromFirestore() {
       loadReminderSentKeysFromFirestore(),
     ]);
     telegramAccessConfig = savedAccessCfg;
-    if (savedPublicUrl && isPublicDeployedOrigin(savedPublicUrl.replace(/^https?:\/\//, ''))) {
-      dynamicPublicAppUrl = savedPublicUrl;
+    if (process.env.RENDER_EXTERNAL_URL) {
+      dynamicPublicAppUrl = process.env.RENDER_EXTERNAL_URL.replace(/\/+$/, '');
+      void savePublicAppUrlToFirestore(dynamicPublicAppUrl);
+    } else if (
+      savedPublicUrl &&
+      isPublicDeployedOrigin(savedPublicUrl.replace(/^https?:\/\//, '')) &&
+      !savedPublicUrl.includes('ais-pre-')
+    ) {
+      dynamicPublicAppUrl = savedPublicUrl.replace(/\/+$/, '');
     }
     if (Array.isArray(savedInventory)) {
       currentInventoryItems = savedInventory;
@@ -386,22 +487,9 @@ async function hydrateStateFromFirestore() {
         stored.foods.some((f) => calculateTotalCooked(f) > 0)
     );
     if (stored) {
-      if (Array.isArray(stored.foods)) {
-        foodItems = stored.foods;
-      }
-      if (Array.isArray(stored.group_orders)) {
-        groupOrders = stored.group_orders;
-      }
-      if (stored.last_kollektiv_menu !== undefined) {
-        lastKollektivMenu = stored.last_kollektiv_menu;
-      }
-      if (Array.isArray(stored.branch_transfers)) {
-        branchTransfers = stored.branch_transfers;
-      }
-      if (Array.isArray(stored.counter_logs)) {
-        counterLogs = stored.counter_logs;
-      }
-      initCounterOutput();
+      const remoteMs = stored.updated_at ? Date.parse(stored.updated_at) : Date.now();
+      lastLocalMutationAtMs = Number.isFinite(remoteMs) ? remoteMs : Date.now();
+      applyRemotePlanSnapshot(stored);
       if (!hasMenuFoods) {
         await applyPendingTomorrowMenuIfApplicable(todayKey);
       }
@@ -413,6 +501,9 @@ async function hydrateStateFromFirestore() {
         console.log('ℹ️ [Firestore] Bugungi toza ish kuni (0 ta demo data) Firestore bazasiga yozildi.');
       }
     }
+
+    attachDailyPlanSubscription(todayKey);
+    void syncTelegramMenuButton(dynamicPublicAppUrl);
   } catch (err: any) {
     console.warn('[Firestore] hydrateState ogohlantirish:', err.message);
   }
@@ -1257,19 +1348,8 @@ async function processAdminConversationalMessage(
       initCounterOutput();
       await persistCurrentState();
       await saveGroupOrderToFirestore(orderResult.order);
-      // Do NOT record into collected Kassa yet: Admin classifies Naqt / Karta / Qarz / Kutilmoqda in Mini App "Hisob" tab!
-      // Variant 2 (Group Silent + Reaction Mode): menyu kiritilgan bo'lsa faqat 👍,
-      // agar hali kunlik menyu kiritilmagan bo'lsa adminga qisqa eslatma yuboramiz (nima uchun manfiy qolganini tushunishi uchun)
+      // Qabul qilingan zakazlar guruhida bot HECH QACHON matnli xabar yubormaydi — faqat jimgina 👍 reaksiyasi!
       if (isGroup) {
-        const totalPlannedCooked = foodItems.reduce((s, f) => s + calculateTotalCooked(f), 0);
-        if (totalPlannedCooked === 0) {
-          return {
-            replyText:
-              `👍 <b>${orderResult.order.orderNumber}</b> qabul qilindi (${orderResult.order.totalQuantity} ta).\n` +
-              `⚠️ <i>Bugungi Kollektiv menyusi hali kiritilmagan — hozircha 0 dan ayrilib, manfiy (-) qoldiq sifatida saqlandi. Menyuni kiritsangiz avtomatik ayriladi!</i>`,
-            reactionEmoji: '👍',
-          };
-        }
         return {
           replyText: '',
           reactionEmoji: '👍',
@@ -2626,13 +2706,22 @@ app.get('/api/telegram/status', async (_req, res) => {
 
 // Chat simulyator sinovi
 app.post('/api/telegram/chat', async (req, res) => {
-  const { senderName = 'Admin', messageText } = req.body || {};
+  await hydrationPromise;
+  await ensureCurrentTashkentDayLoaded();
+  const { senderName = 'Admin', messageText, isGroup = false, chatId, chatTitle = '' } = req.body || {};
   if (!messageText) return res.status(400).json({ error: 'messageText kiritilmadi' });
 
-  const result = await processAdminConversationalMessage(senderName, messageText);
+  const result = await processAdminConversationalMessage(
+    senderName,
+    messageText,
+    Boolean(isGroup),
+    chatId,
+    chatTitle
+  );
   return res.json({
     success: true,
     replyText: result.replyText,
+    reactionEmoji: result.reactionEmoji || null,
     keyboard: result.keyboardMarkup,
     foods: foodItems,
   });
@@ -3240,6 +3329,10 @@ async function startServer() {
   const gracefulShutdown = (signal: string) => {
     console.log(`🛑 [${signal}] Server xavfsiz to‘xtatilmoqda...`);
     isPollingActive = false;
+    if (unsubscribeDailyPlan) {
+      unsubscribeDailyPlan();
+      unsubscribeDailyPlan = null;
+    }
     if (pollTimer) {
       clearTimeout(pollTimer);
       pollTimer = null;

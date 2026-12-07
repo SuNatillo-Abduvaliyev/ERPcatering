@@ -5,6 +5,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   setDoc,
   where,
@@ -79,6 +80,31 @@ export async function loadStateFromFirestore(dateKey: string): Promise<StoredFoo
   } catch (err: any) {
     console.warn(`[Firestore] loadState ogohlantirish (${dateKey}):`, err.message);
     return null;
+  }
+}
+
+export function subscribeDailyProductionPlan(
+  dateKey: string,
+  onUpdate: (plan: StoredFoodCalculatorPlan | null) => void
+): () => void {
+  try {
+    const planRef = doc(db, 'daily_production_plans', dateKey);
+    return onSnapshot(
+      planRef,
+      (snap) => {
+        if (snap.exists()) {
+          onUpdate(snap.data() as StoredFoodCalculatorPlan);
+        } else {
+          onUpdate(null);
+        }
+      },
+      (err) => {
+        console.warn(`[Firestore] subscribeDailyProductionPlan ogohlantirish (${dateKey}):`, err.message);
+      }
+    );
+  } catch (err: any) {
+    console.warn(`[Firestore] subscribeDailyProductionPlan ulanish xatosi (${dateKey}):`, err.message);
+    return () => {};
   }
 }
 

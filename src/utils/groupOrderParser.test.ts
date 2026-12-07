@@ -236,3 +236,39 @@ suyuk 4`,
   // Suyuq Sho'rva: 4
   assert.equal(shurva.single_sold_count, 4);
 });
+
+test('Zakaz 50 with flag and keycap emojis (0️⃣0️⃣0️⃣) strips garbage tokens and deducts Перзола cleanly', () => {
+  const menuText = `Setli
+Перзола 15
+
+Bittali
+Перзола 30`;
+  const parsedMenu = parseKollektivMenu(menuText);
+  const foods = applyKollektivMenuToFoods(parsedMenu, []);
+
+  const rawText = `Zakaz 50 🇯 0️⃣0️⃣0️⃣:
+
+Перзола 25
+
+Sho’rvasi🙅‍♀🙅‍♀
+Kofe berilmasin🙅‍♀🙅‍♀
+
++998990008558
+
+13:30 ga`;
+
+  const parsed = parseRawGroupOrderMessage(rawText, 'osiyo', true);
+  assert.equal(parsed.orderNumber, 'Zakaz #50');
+  assert.equal(parsed.phone, '+998 99 000 85 58');
+  assert.equal(parsed.targetTime, '13:30');
+  assert.ok(!parsed.notes.includes('0'));
+  assert.ok(!parsed.groupTitle);
+  assert.equal(parsed.rawDishes.length, 1);
+  assert.equal(parsed.rawDishes[0].quantity, 25);
+
+  const res = processGroupOrderMessage(rawText, foods, 'osiyo', true);
+  assert.equal(res.success, true);
+  assert.equal(res.order?.totalQuantity, 25);
+  const perzola = foods.find((f) => f.id === 'food_perzola')!;
+  assert.equal(perzola.single_sold_count, 25);
+});

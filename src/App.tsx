@@ -48,7 +48,11 @@ import {
 } from './utils/roleAccess';
 import { testFirestoreConnection } from './firebase/config';
 import { firebaseService } from './services/firebaseService';
-import { saveGroupOrderPaymentStatusToFirestore } from './services/foodCalculatorStorage';
+import {
+  loadStateFromFirestore,
+  saveGroupOrderPaymentStatusToFirestore,
+  StoredFoodCalculatorPlan,
+} from './services/foodCalculatorStorage';
 import { authService } from './services/authService';
 
 // ==============================================================================
@@ -79,6 +83,9 @@ export default function App() {
   const [inventoryCategories, setInventoryCategories] = useState<CustomInventoryCategory[]>([]);
   const [kitchenUsageReports, setKitchenUsageReports] = useState<KitchenUsageReport[]>([]);
   const [lastKollektivMenu, setLastKollektivMenu] = useState<ParsedDailyMenuResult | null>(null);
+  const [selectedDashboardDate, setSelectedDashboardDate] = useState<string>(() => getTashkentDateKey());
+  const [selectedDayPlan, setSelectedDayPlan] = useState<StoredFoodCalculatorPlan | null>(null);
+  const [isDashboardDateLoading, setIsDashboardDateLoading] = useState<boolean>(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
 
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -125,7 +132,7 @@ export default function App() {
       else setPurchasePlan({ ...INITIAL_PURCHASE_PLAN, id: `pp_${todayKey}`, forecast_id: `fc_${todayKey}`, date: todayKey });
     });
 
-    const syncFoodCalcSummary = () => {
+    const syncTodayKollektivSummary = () => {
       const activeKey = getTashkentDateKey();
       fetch(`/api/food-calculator/state?date=${encodeURIComponent(activeKey)}&_ts=${Date.now()}`, {
         cache: 'no-store',
@@ -139,8 +146,8 @@ export default function App() {
         .catch(() => {});
     };
 
-    syncFoodCalcSummary();
-    const summaryInterval = setInterval(syncFoodCalcSummary, 10000);
+    syncTodayKollektivSummary();
+    const summaryInterval = setInterval(syncTodayKollektivSummary, 10000);
 
     return () => {
       clearInterval(summaryInterval);
@@ -158,6 +165,71 @@ export default function App() {
       unsubPurchase();
     };
   }, [isStandaloneMiniApp, currentUser?.id]);
+
+  // Fetch selected date Food Calculator state (live today or historical YYYY-MM-DD) for Manager Dashboard
+  useEffect(() => {
+    if (isStandaloneMiniApp || !currentUser || !selectedDashboardDate) return;
+    let isCancelled = false;
+
+    const loadSelectedDatePlan = async (showSpinner: boolean) => {
+      if (showSpinner) setIsDashboardDateLoading(true);
+      try {
+        const res = await fetch(
+          `/api/food-calculator/state?date=${encodeURIComponent(selectedDashboardDate)}&_ts=${Date.now()}`,
+          { cache: 'no-store' }
+        );
+        if (res.ok) {
+          const data = await res.json();
+          if (!isCancelled && data?.success) {
+            const foods = Array.isArray(data.foods) ? data.foods : [];
+            const gOrders = Array.isArray(data.group_orders) ? data.group_orders : [];
+            setSelectedDayPlan({
+              id: selectedDashboardDate,
+              date: selectedDashboardDate,
+              total_planned: foods.reduce((s: number, f: any) => s + (f.set_planned_count || 0) + (f.single_planned_count || 0), 0),
+              total_sold: foods.reduce((s: number, f: any) => s + (f.set_sold_count || 0) + (f.single_sold_count || 0), 0),
+              total_revenue: 0,
+              status: data.isHistorical ? 'archived' : 'active',
+              foods,
+              group_orders: gOrders,
+              last_kollektiv_menu: data.last_kollektiv_menu || null,
+              branch_transfers: Array.isArray(data.branch_transfers) ? data.branch_transfers : [],
+              counter_logs: Array.isArray(data.counter_logs) ? data.counter_logs : [],
+              counter_output: data.counter_output || {},
+              updated_at: new Date().toISOString(),
+            });
+            if (selectedDashboardDate === getTashkentDateKey()) {
+              setLastKollektivMenu(data.last_kollektiv_menu || null);
+            }
+            return;
+          }
+        }
+      } catch {
+        // Fallback to direct Firestore read below
+      }
+
+      const firestorePlan = await loadStateFromFirestore(selectedDashboardDate);
+      if (!isCancelled) {
+        setSelectedDayPlan(firestorePlan);
+      }
+    };
+
+    void loadSelectedDatePlan(true).finally(() => {
+      if (!isCancelled) setIsDashboardDateLoading(false);
+    });
+
+    const isToday = selectedDashboardDate === getTashkentDateKey();
+    const intervalId = isToday
+      ? setInterval(() => {
+          void loadSelectedDatePlan(false);
+        }, 10000)
+      : null;
+
+    return () => {
+      isCancelled = true;
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [isStandaloneMiniApp, currentUser?.id, selectedDashboardDate]);
 
   if (isStandaloneMiniApp) {
     return <TelegramMiniAppView isStandalone={true} />;
@@ -699,6 +771,10 @@ export default function App() {
               recipes={recipes}
               usageReports={kitchenUsageReports}
               lastKollektivMenu={lastKollektivMenu}
+              selectedDate={selectedDashboardDate}
+              onSelectDate={setSelectedDashboardDate}
+              selectedDayPlan={selectedDayPlan}
+              isDayLoading={isDashboardDateLoading}
               currentRole={currentRole}
               onNavigate={handleSafeViewChange}
               onOpenNewOrderModal={() => setIsNewOrderModalOpen(true)}
