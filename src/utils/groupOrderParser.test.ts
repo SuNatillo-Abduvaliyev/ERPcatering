@@ -328,3 +328,142 @@ Osh 2
   assert.equal(foods.find((f) => f.id === 'food_osh')?.set_sold_count, 2);
 });
 
+test('recognizes minor predictable typos (Ow, Bifshtdks, Jarlob) without inventing phantom dishes', () => {
+  const menuFoods = applyKollektivMenuToFoods(
+    parseKollektivMenu(`Setli
+Ош 30
+Бифштекс 20
+Жаркоп 15
+
+Bittali
+Ош 20
+Бифштекс 10
+Жаркоп 10`),
+    []
+  );
+
+  const res = processGroupOrderMessage(
+    `Zakaz 88 Rustam
+Ow 2
+Bifshtdks 3
+Jarlob 1
++998901234567`,
+    menuFoods,
+    'osiyo',
+    true
+  );
+
+  assert.equal(res.success, true);
+  assert.equal(menuFoods.length, 3);
+  assert.equal(menuFoods.find((f) => f.id === 'food_osh')?.set_sold_count, 2);
+  assert.equal(menuFoods.find((f) => f.id === 'food_bifshteks')?.set_sold_count, 3);
+  assert.equal(menuFoods.find((f) => f.id === 'food_jarkop')?.set_sold_count, 1);
+});
+
+test('blocks completely unintelligible dish names, mutates ZERO stock, and builds humorous @OsiyoCateringAdmin / @IshonchlitaomAdmin replies', async () => {
+  const { buildFunnyUnknownDishReply, reconcileOrdersOntoFoods } = await import('./groupOrderParser');
+  const foods = JSON.parse(JSON.stringify(SAMPLE_FOODS)) as FoodCalculatorItem[];
+
+  // 1. Mixed valid + completely garbled dish in Osiyo group -> must abort without creating phantom foods or deducting Osh!
+  const osiyoGarbled = processGroupOrderMessage(
+    `Zakaz 91 Anvar
+Osh 2
+Xyzqweasd 4
++998901234567`,
+    foods,
+    'osiyo',
+    true
+  );
+
+  assert.equal(osiyoGarbled.success, false);
+  assert.equal(osiyoGarbled.order, null);
+  assert.equal(osiyoGarbled.errorCode, 'UNRECOGNIZED_DISH');
+  assert.equal(osiyoGarbled.unrecognizedDishes?.length, 1);
+  assert.equal(osiyoGarbled.unrecognizedDishes?.[0].nameQuery, 'Xyzqweasd');
+  assert.equal(osiyoGarbled.unrecognizedDishes?.[0].quantity, 4);
+
+  // Stock and food list remain 100% untouched
+  assert.equal(foods.length, 3);
+  assert.equal(foods.find((f) => f.id === 'food_osh')?.set_sold_count, 0);
+
+  const osiyoReply = buildFunnyUnknownDishReply(
+    'osiyo',
+    osiyoGarbled.unrecognizedDishes!,
+    osiyoGarbled.parsedOrderNumber
+  );
+  assert.ok(osiyoReply.includes('@OsiyoCateringAdmin'));
+  assert.ok(osiyoReply.includes('Xyzqweasd'));
+  assert.ok(osiyoReply.includes('Zakaz #91'));
+
+  // 2. Garbled dish in Ishonchli Taom group -> tags @IshonchlitaomAdmin
+  const ishonchGarbled = processGroupOrderMessage(
+    `Zakaz 17
+Kalamushpalov 3
+901112233`,
+    foods,
+    'ishonch',
+    true
+  );
+  assert.equal(ishonchGarbled.success, false);
+  assert.equal(ishonchGarbled.errorCode, 'UNRECOGNIZED_DISH');
+  const ishonchReply = buildFunnyUnknownDishReply(
+    'ishonch',
+    ishonchGarbled.unrecognizedDishes!,
+    ishonchGarbled.parsedOrderNumber
+  );
+  assert.ok(ishonchReply.includes('@IshonchlitaomAdmin'));
+  assert.ok(ishonchReply.includes('Kalamushpalov'));
+
+  // 3. Address/district lines (Chilonzor 5, 12-dom, 100 ming) do NOT falsely trigger UNRECOGNIZED_DISH
+  const validAddressOrder = processGroupOrderMessage(
+    `Zakaz 92 Dilnoza
+Osh 3
+Chilonzor 5
+12-dom
+100 ming`,
+    foods,
+    'osiyo',
+    true
+  );
+  assert.equal(validAddressOrder.success, true);
+  assert.equal(validAddressOrder.order?.totalQuantity, 3);
+  assert.equal(foods.find((f) => f.id === 'food_osh')?.set_sold_count, 3);
+
+  // 4. applyKollektivMenuToFoods prunes yesterday's unmentioned dishes, and reconcileOrdersOntoFoods never invents phantom foods
+  const nextDayMenu = applyKollektivMenuToFoods(
+    parseKollektivMenu(`Setli\nОш 40\n\nBittali\nОш 20`),
+    foods
+  );
+  assert.equal(nextDayMenu.length, 1);
+  assert.equal(nextDayMenu[0].id, 'food_osh');
+
+  const reconciled = reconcileOrdersOntoFoods(nextDayMenu, [
+    {
+      id: 'old_bad',
+      orderNumber: 'Zakaz #1',
+      branch: 'osiyo',
+      channel: 'chaka_savdo',
+      clientPhone: '901234567',
+      targetTime: '12:00',
+      items: [
+        {
+          foodId: 'food_phantom_garbage',
+          foodName: 'Xyzqweasd',
+          quantity: 5,
+          unitPrice: 45000,
+          totalPrice: 225000,
+          containerType: 'single',
+        },
+      ],
+      totalQuantity: 5,
+      totalAmount: 225000,
+      status: 'new',
+      rawText: 'Zakaz 1\nXyzqweasd 5',
+      createdAt: new Date().toISOString(),
+    },
+  ]);
+  assert.equal(reconciled.length, 1);
+  assert.equal(reconciled[0].id, 'food_osh');
+});
+
+

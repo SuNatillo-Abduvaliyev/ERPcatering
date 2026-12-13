@@ -43,6 +43,7 @@ import {
   reconcileOrdersOntoFoods,
   matchFoodItem,
   ORDER_TEMPLATES,
+  buildFunnyUnknownDishReply,
 } from './src/utils/groupOrderParser';
 import {
   applyManualOrderCorrection,
@@ -1227,8 +1228,9 @@ async function processAdminConversationalMessage(
         return { replyText: '' };
       }
 
-      // 1) Roll back ONLY this message's previous counts cleanly
-      reverseGroupOrderFromFoods(existingOrder, foodItems);
+      // 1) Roll back ONLY this message's previous counts on a trial copy first
+      const foodItemsTrial: FoodCalculatorItem[] = foodItems.map((f) => ({ ...f }));
+      reverseGroupOrderFromFoods(existingOrder, foodItemsTrial);
 
       // 2) Re-parse full edited text & apply new consolidated counts
       const nextEditCount = (existingOrder.editCount || 0) + 1;
@@ -1239,7 +1241,7 @@ async function processAdminConversationalMessage(
           : existingOrder.isDebt && existingOrder.debtSettled
           ? 'paid_cash'
           : 'pending');
-      const editedResult = processGroupOrderMessage(trimmed, foodItems, activeBranch, lockGroupBranch, {
+      const editedResult = processGroupOrderMessage(trimmed, foodItemsTrial, activeBranch, lockGroupBranch, {
         telegramMessageKey,
         preserveOrderId: existingOrder.id,
         preserveOrderNumber: existingOrder.orderNumber,
@@ -1251,6 +1253,7 @@ async function processAdminConversationalMessage(
       });
 
       if (editedResult.success && editedResult.order) {
+        foodItems = foodItemsTrial;
         const addedItems = computeAddedItemsDiff(existingOrder.items, editedResult.order.items);
         const prevHistory: OrderEditHistoryEntry[] =
           Array.isArray(existingOrder.editHistory) && existingOrder.editHistory.length > 0
@@ -1346,6 +1349,17 @@ async function processAdminConversationalMessage(
           keyboardMarkup: getFoodCalculatorKeyboardMarkup(false),
         };
       }
+
+      if (editedResult.errorCode === 'UNRECOGNIZED_DISH' && editedResult.unrecognizedDishes?.length) {
+        return {
+          replyText: buildFunnyUnknownDishReply(
+            activeBranch,
+            editedResult.unrecognizedDishes,
+            existingOrder.orderNumber
+          ),
+          reactionEmoji: '🤔',
+        };
+      }
       return { replyText: '' };
     }
 
@@ -1408,6 +1422,17 @@ async function processAdminConversationalMessage(
       return {
         replyText: orderResult.summaryMessage,
         keyboardMarkup: getFoodCalculatorKeyboardMarkup(false),
+      };
+    }
+
+    if (orderResult.errorCode === 'UNRECOGNIZED_DISH' && orderResult.unrecognizedDishes?.length) {
+      return {
+        replyText: buildFunnyUnknownDishReply(
+          activeBranch,
+          orderResult.unrecognizedDishes,
+          orderResult.parsedOrderNumber
+        ),
+        reactionEmoji: '🤔',
       };
     }
   }
@@ -1568,32 +1593,6 @@ async function processAdminConversationalMessage(
         (dishLines || '<i>Taomlar ro‘yxati bo‘sh</i>') +
         `\n\n🍲 <b>Suyuq Sho‘rva:</b> <b>${soup} ta</b> (Faqat Osiyo Catering)\n` +
         `<i>Eslatma: Har kuni 20:00 da ertangi kun menyusi kiritiladi.</i>`,
-      keyboardMarkup: getFoodCalculatorKeyboardMarkup(isGroup),
-    };
-  }
-
-  // 4.2 Clear All Demo Data command (wipes memory + Firestore)
-  if (
-    cleanLower === '/tozalash' ||
-    cleanLower === '/tozala' ||
-    cleanLower === '/cleardata' ||
-    cleanLower === '/clear' ||
-    cleanLower === '/reset' ||
-    cleanLower === 'tozalash' ||
-    cleanLower === 'tozala'
-  ) {
-    const wipeRes = await resetAllErpDataAndFirestore();
-
-    return {
-      replyText:
-        `🧹 <b>Barcha ma’lumotlar Firebase va serverdan to‘liq tozalandi!</b>\n\n` +
-        `• O‘chirilgan baza yozuvlari: <b>${wipeRes.deletedCount} ta</b>\n` +
-        `• Taomlar menyusi: <b>0 ta (toza)</b>\n` +
-        `• Buyurtmalar ro‘yxati: <b>0 ta</b>\n` +
-        `• Sotilgan porsiyalar: <b>0 ta</b>\n` +
-        `• Filiallarga berilganlar: <b>0 ta</b>\n` +
-        `• Kassa/Moliya yozuvlari: <b>0 so‘m</b>\n\n` +
-        `<i>Tizim 100% toza holatda! Kollektiv menyusini yuboring yoki yangi zakaz kiriting.</i>`,
       keyboardMarkup: getFoodCalculatorKeyboardMarkup(isGroup),
     };
   }

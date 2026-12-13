@@ -107,7 +107,14 @@ export function normalizeFoodName(raw: string): string {
   ) {
     return 'Аччик ош';
   }
-  if (hasWholeWord(lower, 'ош') || hasWholeWord(lower, 'osh') || lower.includes('плов') || lower.includes('plov') || lower.includes('palov')) {
+  if (
+    hasWholeWord(lower, 'ош') ||
+    hasWholeWord(lower, 'osh') ||
+    hasWholeWord(lower, 'ow') ||
+    hasWholeWord(lower, 'плов') ||
+    hasWholeWord(lower, 'plov') ||
+    hasWholeWord(lower, 'palov')
+  ) {
     return 'Ош (Плов)';
   }
   if (lower.includes('лангет') || lower.includes('langet')) return 'Лангет';
@@ -400,8 +407,9 @@ export function applyKollektivMenuToFoods(
   currentFoods: FoodCalculatorItem[]
 ): FoodCalculatorItem[] {
   const updatedFoods = currentFoods.map((f) => ({ ...f }));
+  const activeMenuIds = new Set<string>();
 
-  // 1. Reset planned counts for all existing foods so phantom dishes from previous days do not linger
+  // 1. Reset planned/sold counters on existing items before applying the new menu
   for (const f of updatedFoods) {
     f.set_planned_count = 0;
     f.single_planned_count = 0;
@@ -416,6 +424,7 @@ export function applyKollektivMenuToFoods(
 
   // 2. Update or create soup if present
   if (parsed.soup_count > 0) {
+    activeMenuIds.add('food_shurva');
     const soupFood = updatedFoods.find((f) => f.id === 'food_shurva');
     if (soupFood) {
       soupFood.single_planned_count = parsed.soup_count;
@@ -457,6 +466,7 @@ export function applyKollektivMenuToFoods(
       existing.set_planned_count = item.set_count;
       existing.single_planned_count = item.single_count;
       existing.is_bitali_only = item.set_count === 0;
+      activeMenuIds.add(existing.id);
     } else {
       const newId = canonicalId || `food_${Date.now()}_${Math.random().toString(36).substring(7)}`;
       updatedFoods.push({
@@ -477,8 +487,15 @@ export function applyKollektivMenuToFoods(
         unit_price_single: 45000,
         is_bitali_only: item.set_count === 0,
       });
+      activeMenuIds.add(newId);
     }
   }
 
-  return updatedFoods;
+  // Prune stale unmentioned dishes from previous days (keep only today's menu dishes or explicit manual excess items)
+  return updatedFoods.filter(
+    (f) =>
+      activeMenuIds.has(f.id) ||
+      (f.set_excess_count || 0) > 0 ||
+      (f.single_excess_count || 0) > 0
+  );
 }

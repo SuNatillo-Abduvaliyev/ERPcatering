@@ -115,7 +115,7 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         )}
 
-        <div className="hidden xl:flex flex-col text-right">
+        <div className="hidden md:flex flex-col text-right">
           <span className="text-xs font-bold text-white whitespace-nowrap truncate max-w-[130px]">
             {currentUser.name}
           </span>

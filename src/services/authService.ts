@@ -21,7 +21,7 @@ export interface StaffCredentials {
 export const PRESET_STAFF: StaffCredentials[] = [
   {
     id: 'staff_manager_01',
-    name: 'Azizbek (Menejer)',
+    name: 'Alisher',
     email: 'manager@osiyocatering.uz',
     username: 'manager',
     role: 'manager',
@@ -31,7 +31,7 @@ export const PRESET_STAFF: StaffCredentials[] = [
   },
   {
     id: 'staff_chef_01',
-    name: 'Usta Rustam (Bosh Oshpaz)',
+    name: 'Dilshod',
     email: 'oshpaz@osiyocatering.uz',
     username: 'oshpaz',
     role: 'head_chef',

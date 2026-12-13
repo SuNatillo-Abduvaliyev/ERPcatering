@@ -96,7 +96,7 @@ const DISH_ALIASES: Record<string, string[]> = {
   food_jarkop: ['jarkop', 'жаркоп', 'jarkob', 'жаркоб', 'jarkop go‘sht'],
   food_manti: ['manti', 'манти', 'mantiya', 'манты'],
   food_shurva: ['shorva', "sho'rva", 'sho‘rva', 'shurva', 'suyuq', 'suyiq', 'suyuk', 'suyik', 'шорва', 'шўрва', 'суюк', 'суйик'],
-  food_osh: ['osh', 'palov', 'plov', 'ош', 'плов', 'палов'],
+  food_osh: ['osh', 'ow', 'palov', 'plov', 'ош', 'плов', 'палов'],
   food_norin: ['норин', 'norin', 'норын', 'noryn', 'нарин', 'narin'],
   food_achchiq_osh: [
     'аччик ош',
@@ -290,9 +290,9 @@ export function resolveCanonicalFoodId(query: string): string | null {
   for (const [foodId, aliases] of Object.entries(DISH_ALIASES)) {
     for (const alias of aliases) {
       const matched =
-        alias.length <= 4
+        alias.length <= 5
           ? containsWholeWordOrPhrase(q, alias) || q === alias
-          : q === alias || q.includes(alias) || (q.length >= 4 && alias.includes(q));
+          : q === alias || q.includes(alias) || (q.length >= 5 && alias.includes(q));
       if (matched) {
         candidates.push({ foodId, aliasLen: alias.length });
       }
@@ -443,6 +443,9 @@ export function parseRawGroupOrderMessage(
         )
       );
 
+    const NON_DISH_NOTE_RE =
+      /(?:^|[^a-zA-Z\u0400-\u04FF])(?:qavat(?:da|ga)?|etaj(?:da|ga)?|dom|uy|kvartal|kvartira|kv(?:-?l)?|podezd|podvezd|podyezd|korpus|blok|bino|xona(?:don|ga)?|kabinet|minut(?:da)?|daqiqa(?:da)?|soat(?:da)?|kishi(?:ga)?|odam(?:ga)?|ming|so['‘ʻ]?m|sum|сум|тыс|proezd(?:a)?|proyezd(?:a)?|tupik|тупик|туп|проезд(?:а)?|улица|кўча|ko['‘ʻ]?cha|mavze|мавзе|мкр|mikrorayon|paket|salfetka|vilka|qoshiq|tarelka|chilonzor|chilanzar|yunusobod|sergeli|yashnobod|qorasuv|karasu|ttz|kadishva|qatortol|farxod|farhod|chorsu|sebzor|oloy|parkent|lisunova|tuzel|qoyliq|qo['‘ʻ]?yliq|beruniy|darxon|minor|novza)(?:$|[^a-zA-Z\u0400-\u04FF])/i;
+
     if (
       !hasDishInLine &&
       (lower.includes('non') ||
@@ -466,7 +469,8 @@ export function parseRawGroupOrderMessage(
         lower.includes('moomkin') ||
         lower.includes('mumkin') ||
         lower.includes('dostavka') ||
-        lower.includes('yetkazish'))
+        lower.includes('yetkazish') ||
+        NON_DISH_NOTE_RE.test(lower))
     ) {
       if (/\b(?:bitali|bittali)\s*(?:idishda|idish)?\b/i.test(lower)) hasOrderLevelBitaliTag = true;
       if (/\b(?:setli|сетли)\s*(?:idishda|idish)?\b/i.test(lower)) hasOrderLevelSetliTag = true;
@@ -639,7 +643,7 @@ export function matchFoodItem(
   for (const [foodId, aliases] of Object.entries(DISH_ALIASES)) {
     for (const alias of aliases) {
       const matched =
-        alias.length <= 4
+        alias.length <= 5
           ? containsWholeWordOrPhrase(q, alias) || q === alias
           : q.includes(alias);
       if (matched) {
@@ -755,7 +759,14 @@ export function matchFoodItem(
   if (q.includes('mowkichiri') || q.includes('moshkichiri') || q.includes('mochkichiri') || q.includes('мошкичири') || containsWholeWordOrPhrase(q, 'mosh') || containsWholeWordOrPhrase(q, 'мош')) {
     return foods.find((f) => f.id === 'food_moshkichiri') || null;
   }
-  if (containsWholeWordOrPhrase(q, 'osh') || containsWholeWordOrPhrase(q, 'ош') || q.includes('plov') || q.includes('palov') || q.includes('плов')) {
+  if (
+    containsWholeWordOrPhrase(q, 'osh') ||
+    containsWholeWordOrPhrase(q, 'ow') ||
+    containsWholeWordOrPhrase(q, 'ош') ||
+    containsWholeWordOrPhrase(q, 'plov') ||
+    containsWholeWordOrPhrase(q, 'palov') ||
+    containsWholeWordOrPhrase(q, 'плов')
+  ) {
     return foods.find((f) => f.id === 'food_osh') || null;
   }
   if (q.includes('langet') || q.includes('лангет')) {
@@ -811,6 +822,103 @@ export function matchFoodItem(
   }
 
   return null;
+}
+
+function damerauLevenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + cost
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        dp[i][j] = Math.min(dp[i][j], dp[i - 2][j - 2] + 1);
+      }
+    }
+  }
+  return dp[m][n];
+}
+
+/**
+ * Bounded fuzzy dish matcher for minor, unambiguous typos (e.g., "bifshtdks" -> "Бифштекс", "jarlob" -> "Jarkop").
+ * Completely unintelligible/garbled strings return null so the bot flags an admin instead of guessing or creating fake dishes.
+ */
+export function fuzzyResolveFood(
+  query: string,
+  foods: FoodCalculatorItem[]
+): { food: FoodCalculatorItem | null; canonicalId: string | null } | null {
+  const q = query
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (q.length < 5 || q.split(' ').length > 3) return null;
+  const maxDist = q.length >= 8 ? 2 : 1;
+
+  const candidates: Array<{ foodId: string; food: FoodCalculatorItem | null; alias: string }> = [];
+
+  for (const food of foods) {
+    const cleanName = food.food_name
+      .toLowerCase()
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleanName.length >= 5) {
+      candidates.push({ foodId: food.id, food, alias: cleanName });
+    }
+  }
+
+  for (const [canonicalId, aliases] of Object.entries(DISH_ALIASES)) {
+    const existingFood = foods.find((f) => f.id === canonicalId) || null;
+    for (const alias of aliases) {
+      const cleanAlias = alias.toLowerCase().trim();
+      if (cleanAlias.length >= 5) {
+        candidates.push({ foodId: canonicalId, food: existingFood, alias: cleanAlias });
+      }
+    }
+  }
+
+  let bestDist = Infinity;
+  const bestFoodIds = new Set<string>();
+  let bestMatch: { food: FoodCalculatorItem | null; canonicalId: string | null } | null = null;
+
+  for (const cand of candidates) {
+    if (Math.abs(q.length - cand.alias.length) > maxDist) continue;
+    if (q[0] !== cand.alias[0] && q[1] !== cand.alias[0]) continue;
+    const dist = damerauLevenshtein(q, cand.alias);
+    if (dist > maxDist) continue;
+    if (dist / Math.max(q.length, cand.alias.length) > 0.25) continue;
+
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestFoodIds.clear();
+      bestFoodIds.add(cand.foodId);
+      bestMatch = {
+        food: cand.food,
+        canonicalId: CANONICAL_FOOD_META[cand.foodId] ? cand.foodId : null,
+      };
+    } else if (dist === bestDist) {
+      bestFoodIds.add(cand.foodId);
+    }
+  }
+
+  if (bestFoodIds.size !== 1 || !bestMatch) {
+    return null;
+  }
+
+  return bestMatch;
 }
 
 /**
@@ -994,6 +1102,42 @@ export function reverseGroupOrderFromFoods(
   }
 }
 
+export interface UnrecognizedDishQuery {
+  nameQuery: string;
+  quantity: number;
+}
+
+function escapeTelegramHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/**
+ * Build a lighthearted Uzbek reply tagging the branch admin when a group order contains
+ * completely unintelligible / unrecognizable dish names.
+ */
+export function buildFunnyUnknownDishReply(
+  branch: 'osiyo' | 'ishonch',
+  unrecognizedDishes: UnrecognizedDishQuery[],
+  orderNumber?: string
+): string {
+  const adminMention = branch === 'ishonch' ? '@IshonchlitaomAdmin' : '@OsiyoCateringAdmin';
+  const dishLines = unrecognizedDishes
+    .map((d) => `• <b>"${escapeTelegramHtml(d.nameQuery)}"</b> (${d.quantity} ta)`)
+    .join('\n');
+  const orderLabel = orderNumber ? `<b>${escapeTelegramHtml(orderNumber)}</b>` : 'Ushbu zakaz';
+
+  return (
+    `🕵️‍♂️ ${adminMention}, oshxonada topishmoq chiqib qoldi! 😅\n\n` +
+    `${orderLabel} ichida tushunarsiz taom yozilgan:\n` +
+    `${dishLines}\n\n` +
+    `Bu qanaqa ovqat yozilgan o‘zi? Bot ham folbin emas — hech qaysi menyudan topolmadim 🤓\n` +
+    `Iltimos, shu zakazni to‘g‘irlab (<b>Edit</b> qilib) qo‘ying, darrov hisoblab qo‘yaman! 🍽️`
+  );
+}
+
 /**
  * Process a group order message, auto-deduct stock and trigger bidirectional auto-peresipka + shortage detection
  */
@@ -1009,6 +1153,10 @@ export function processGroupOrderMessage(
   summaryMessage: string;
   peresipkaAlerts?: PeresipkaAlertEvent[];
   shortageAlerts?: ShortageAlertEvent[];
+  errorCode?: 'NOT_ZAKAZ' | 'NO_DISHES' | 'UNRECOGNIZED_DISH';
+  unrecognizedDishes?: UnrecognizedDishQuery[];
+  parsedBranch?: 'osiyo' | 'ishonch';
+  parsedOrderNumber?: string;
   error?: string;
 } {
   if (!startsWithZakazPrefix(rawText)) {
@@ -1016,6 +1164,7 @@ export function processGroupOrderMessage(
       success: false,
       order: null,
       summaryMessage: '',
+      errorCode: 'NOT_ZAKAZ',
       error: 'Buyurtma "Zakaz" so‘zi bilan boshlanishi shart (bu xabar buyurtma emas).',
     };
   }
@@ -1027,28 +1176,46 @@ export function processGroupOrderMessage(
       success: false,
       order: null,
       summaryMessage: '',
+      errorCode: 'NO_DISHES',
+      parsedBranch: parsed.branch,
+      parsedOrderNumber: parsed.orderNumber,
       error: 'Matnda taomlar va porsiyalar soni aniqlanmadi.',
     };
   }
 
-  // 1. Resolve all raw dish lines & consolidate repeated dishes across edit blocks (e.g. Кфс 30 + Кфс 3 + Кфс 2 = Кфс 35)
+  // 1. Resolve all raw dish lines & consolidate repeated dishes BEFORE mutating any stock.
+  // Never invent phantom foods for unintelligible dish names!
   const consolidatedMap = new Map<
     string,
     { food: FoodCalculatorItem; quantity: number; containerType: 'set' | 'single' }
   >();
+  const pendingNewCanonicalFoods: FoodCalculatorItem[] = [];
+  const unrecognizedDishes: UnrecognizedDishQuery[] = [];
 
   for (const rawDish of parsed.rawDishes) {
     let food = matchFoodItem(rawDish.nameQuery, foods);
     const quantity = rawDish.quantity;
 
     if (!food) {
-      const canonicalId = resolveCanonicalFoodId(rawDish.nameQuery);
-      if (canonicalId) {
-        food = foods.find((f) => f.id === canonicalId) || null;
+      let canonicalId = resolveCanonicalFoodId(rawDish.nameQuery);
+      if (!canonicalId) {
+        const fuzzy = fuzzyResolveFood(rawDish.nameQuery, foods);
+        if (fuzzy) {
+          food = fuzzy.food;
+          canonicalId = fuzzy.canonicalId;
+        }
       }
+
+      if (!food && canonicalId) {
+        food =
+          foods.find((f) => f.id === canonicalId) ||
+          pendingNewCanonicalFoods.find((f) => f.id === canonicalId) ||
+          null;
+      }
+
       if (!food) {
-        // Ignore unrecognized non-dish numeric note/address lines (e.g., "3 qavat", "15 minutda", "20-dom")
         if (!canonicalId) {
+          unrecognizedDishes.push({ nameQuery: rawDish.nameQuery, quantity });
           continue;
         }
         const meta = CANONICAL_FOOD_META[canonicalId];
@@ -1072,7 +1239,7 @@ export function processGroupOrderMessage(
           unit_price_single: 45000,
           is_bitali_only: isBitaliOnly,
         };
-        foods.push(newFood);
+        pendingNewCanonicalFoods.push(newFood);
         food = newFood;
       }
     }
@@ -1092,6 +1259,24 @@ export function processGroupOrderMessage(
     } else {
       consolidatedMap.set(mapKey, { food, quantity, containerType });
     }
+  }
+
+  // Abort cleanly BEFORE mutating `foods` if any dish name is completely unrecognizable
+  if (unrecognizedDishes.length > 0) {
+    return {
+      success: false,
+      order: null,
+      summaryMessage: '',
+      errorCode: 'UNRECOGNIZED_DISH',
+      unrecognizedDishes,
+      parsedBranch: parsed.branch,
+      parsedOrderNumber: parsed.orderNumber,
+      error: `Tushunarsiz taom nomi: ${unrecognizedDishes.map((d) => `${d.nameQuery} (${d.quantity})`).join(', ')}`,
+    };
+  }
+
+  for (const nf of pendingNewCanonicalFoods) {
+    foods.push(nf);
   }
 
   // 2. Apply consolidated quantities to FoodCalculatorItem stock
@@ -1337,9 +1522,13 @@ export function reconcileOrdersOntoFoods(
           food = updated.find((f) => f.id === canonicalId) || null;
         }
         if (!food) {
-          const meta = canonicalId ? CANONICAL_FOOD_META[canonicalId] : undefined;
+          // Never invent or revive uncanonical phantom foods during reconciliation
+          if (!canonicalId) {
+            continue;
+          }
+          const meta = CANONICAL_FOOD_META[canonicalId];
           food = {
-            id: item.foodId || canonicalId || `food_${Date.now()}_${Math.random().toString(36).substring(7)}`,
+            id: item.foodId || canonicalId,
             food_name: meta?.name || normalizeFoodName(item.foodName),
             set_planned_count: 0,
             single_planned_count: 0,

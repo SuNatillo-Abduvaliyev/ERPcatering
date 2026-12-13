@@ -56,7 +56,7 @@ export const DailyBOMReportView: React.FC<DailyBOMReportViewProps> = ({
   recipes = {},
   usageReports = [],
   currentRole = 'head_chef',
-  currentUserName = 'Bosh Oshpaz',
+  currentUserName = 'Dilshod',
   currentUserId = 'staff_chef_01',
   onSubmitUsageReport,
 }) => {

@@ -54,10 +54,10 @@ test('Device session persistence: clean device -> login saved -> survives reload
   // 1. First visit on fresh device -> no session, login screen required
   assert.equal(loadStaffSession(storage, cookies), null);
 
-  // 2. Manager logs in -> persisted in both localStorage and 1-year cookie
+  // 2. Manager (Alisher) logs in -> persisted in both localStorage and 1-year cookie
   const manager: UserProfile = {
     id: 'staff_manager_01',
-    name: 'Azizbek (Menejer)',
+    name: 'Alisher',
     email: 'manager@osiyocatering.uz',
     role: 'manager',
     phone: '+998 90 480-03-39',
@@ -82,14 +82,46 @@ test('Device session persistence: clean device -> login saved -> survives reload
   assert.equal(cookieJar.get(AUTH_STORAGE_KEY), undefined);
   assert.equal(loadStaffSession(storage, cookies), null);
 
-  // 6. Oshpaz logs in -> persisted on device with head_chef role
+  // 6. Oshpaz (Dilshod) logs in -> persisted on device with head_chef role
   const chef: UserProfile = {
     id: 'staff_chef_01',
-    name: 'Usta Rustam (Bosh Oshpaz)',
+    name: 'Dilshod',
     email: 'oshpaz@osiyocatering.uz',
     role: 'head_chef',
     phone: '+998 94 980-88-06',
   };
   saveStaffSession(chef, storage, cookies);
   assert.deepEqual(loadStaffSession(storage, cookies), chef);
+});
+
+test('Legacy demo staff names (Azizbek / Usta Rustam) in saved device sessions auto-migrate to Alisher and Dilshod', () => {
+  const { storage, cookies } = createMemoryAdapters();
+
+  saveStaffSession(
+    {
+      id: 'staff_manager_01',
+      name: 'Azizbek (Menejer)',
+      email: 'manager@osiyocatering.uz',
+      role: 'manager',
+      phone: '+998 90 480-03-39',
+    },
+    storage,
+    cookies
+  );
+  const migratedManager = loadStaffSession(storage, cookies);
+  assert.equal(migratedManager?.name, 'Alisher');
+
+  saveStaffSession(
+    {
+      id: 'staff_chef_01',
+      name: 'Usta Rustam (Bosh Oshpaz)',
+      email: 'oshpaz@osiyocatering.uz',
+      role: 'head_chef',
+      phone: '+998 94 980-88-06',
+    },
+    storage,
+    cookies
+  );
+  const migratedChef = loadStaffSession(storage, cookies);
+  assert.equal(migratedChef?.name, 'Dilshod');
 });

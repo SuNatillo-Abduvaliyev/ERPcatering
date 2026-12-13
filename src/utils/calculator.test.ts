@@ -196,7 +196,7 @@ test('applyUsageReportDeductionToInventory deducts stock once and blocks duplica
       },
     ],
     submitted_by_id: 'staff_chef_01',
-    submitted_by_name: 'Usta Rustam',
+    submitted_by_name: 'Dilshod',
     created_at: '2026-12-01 12:00',
     updated_at: '2026-12-01 12:00',
   };

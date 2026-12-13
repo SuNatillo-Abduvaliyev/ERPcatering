@@ -75,7 +75,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
               }`}
             >
               <UserCheck className="w-4 h-4 shrink-0" />
-              <span>Menejer</span>
+              <span>Menejer · Alisher</span>
             </button>
 
             <button
@@ -88,18 +88,18 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
               }`}
             >
               <ChefHat className="w-4 h-4 shrink-0" />
-              <span>Bosh Oshpaz</span>
+              <span>Oshpaz · Dilshod</span>
             </button>
           </div>
 
           <div className="text-xs text-slate-400 bg-slate-950/60 border border-slate-800/80 rounded-xl px-3.5 py-2.5 leading-relaxed">
             {selectedRoleTab === 'head_chef' ? (
               <span>
-                <strong className="text-amber-400">Bosh Oshpaz paneli:</strong> faqat Oshxona (KDS), Xomashyo sarfi, Retseptlar va Oshxona omboriga kirish huquqi.
+                <strong className="text-amber-400">Dilshod (Bosh Oshpaz):</strong> faqat Oshxona (KDS), Xomashyo sarfi, Retseptlar va Oshxona omboriga kirish huquqi.
               </span>
             ) : (
               <span>
-                <strong className="text-amber-400">Menejer paneli:</strong> Moliya, Filiallar, Ombor, Reja hamda Oshpaz KDS jarayonlarini to‘liq nazorat qilish.
+                <strong className="text-amber-400">Alisher (Menejer):</strong> Moliya, Filiallar, Ombor, Reja hamda Oshpaz KDS jarayonlarini to‘liq nazorat qilish.
               </span>
             )}
           </div>

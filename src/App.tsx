@@ -740,6 +740,7 @@ export default function App() {
           currentView={safeView}
           onViewChange={handleSafeViewChange}
           currentRole={currentRole}
+          currentUserName={activeUser.name}
           pendingOrdersCount={pendingOrdersCount}
           unapprovedForecastCount={unapprovedForecastCount}
           isMobileOpen={isMobileMenuOpen}

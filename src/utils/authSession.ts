@@ -19,6 +19,17 @@ function isValidRole(role: unknown): role is UserRole {
   return role === 'manager' || role === 'head_chef' || role === 'admin';
 }
 
+function normalizeStaffDisplayName(id: string, rawName: string): string {
+  const lower = rawName.toLowerCase();
+  if (id === 'staff_manager_01' && (lower.includes('azizbek') || lower.includes('demo') || !rawName.trim())) {
+    return 'Alisher';
+  }
+  if (id === 'staff_chef_01' && (lower.includes('rustam') || lower.includes('demo') || !rawName.trim())) {
+    return 'Dilshod';
+  }
+  return rawName;
+}
+
 export function parseStaffSessionJson(raw: string | null | undefined): UserProfile | null {
   if (!raw || typeof raw !== 'string') return null;
   try {
@@ -33,7 +44,7 @@ export function parseStaffSessionJson(raw: string | null | undefined): UserProfi
     ) {
       return {
         id: parsed.id,
-        name: parsed.name,
+        name: normalizeStaffDisplayName(parsed.id, parsed.name),
         email: parsed.email,
         role: parsed.role,
         phone: typeof parsed.phone === 'string' ? parsed.phone : '',
@@ -119,20 +130,23 @@ export function loadStaffSession(
   storage: SessionStorageAdapter | null = getDefaultStorageAdapter(),
   cookies: CookieAdapter | null = getDefaultCookieAdapter()
 ): UserProfile | null {
+  let rawStorageStr: string | null = null;
   let fromStorage: UserProfile | null = null;
   if (storage) {
     try {
-      fromStorage = parseStaffSessionJson(storage.getItem(AUTH_STORAGE_KEY));
+      rawStorageStr = storage.getItem(AUTH_STORAGE_KEY);
+      fromStorage = parseStaffSessionJson(rawStorageStr);
     } catch {
       fromStorage = null;
     }
   }
 
+  let rawCookieStr: string | null = null;
   let fromCookie: UserProfile | null = null;
   if (cookies) {
     try {
-      const rawCookie = readCookieValue(cookies.readCookieString(), AUTH_STORAGE_KEY);
-      fromCookie = parseStaffSessionJson(rawCookie);
+      rawCookieStr = readCookieValue(cookies.readCookieString(), AUTH_STORAGE_KEY);
+      fromCookie = parseStaffSessionJson(rawCookieStr);
     } catch {
       fromCookie = null;
     }
@@ -141,19 +155,21 @@ export function loadStaffSession(
   const resolved = fromStorage || fromCookie;
   if (!resolved) return null;
 
-  // Keep both storage mechanisms synchronized for long-lived device persistence
-  if (!fromStorage && storage) {
+  const serializedResolved = JSON.stringify(resolved);
+
+  // Keep both storage mechanisms synchronized (and persist migrated staff names)
+  if (storage && (!fromStorage || rawStorageStr !== serializedResolved)) {
     try {
-      storage.setItem(AUTH_STORAGE_KEY, JSON.stringify(resolved));
+      storage.setItem(AUTH_STORAGE_KEY, serializedResolved);
     } catch {
       // Ignore
     }
   }
-  if (!fromCookie && cookies) {
+  if (cookies && (!fromCookie || rawCookieStr !== serializedResolved)) {
     try {
       const secureFlag = cookies.isHttps ? '; Secure' : '';
       cookies.writeCookieString(
-        `${AUTH_STORAGE_KEY}=${encodeURIComponent(JSON.stringify(resolved))}; Max-Age=${ONE_YEAR_SECONDS}; Path=/; SameSite=Lax${secureFlag}`
+        `${AUTH_STORAGE_KEY}=${encodeURIComponent(serializedResolved)}; Max-Age=${ONE_YEAR_SECONDS}; Path=/; SameSite=Lax${secureFlag}`
       );
     } catch {
       // Ignore

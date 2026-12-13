@@ -25,6 +25,7 @@ interface SidebarProps {
   currentView: NavView;
   onViewChange: (view: NavView) => void;
   currentRole: UserRole;
+  currentUserName?: string;
   pendingOrdersCount: number;
   unapprovedForecastCount: number;
   isMobileOpen?: boolean;
@@ -35,6 +36,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentView,
   onViewChange,
   currentRole,
+  currentUserName,
   unapprovedForecastCount,
   isMobileOpen = false,
   onCloseMobile,
@@ -134,8 +136,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const sidebarContent = (
     <aside className="w-64 bg-slate-900 text-slate-300 flex flex-col shrink-0 h-full min-h-[calc(100vh-56px)] border-r border-slate-800">
-      <div className="px-4 py-3.5 border-b border-slate-800/80 flex items-center justify-between">
-        <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+      <div className="px-4 py-3.5 border-b border-slate-800/80 flex items-center justify-between gap-2">
+        <span className="text-xs font-bold uppercase tracking-wider text-slate-400 truncate">
+          {currentUserName ? `${currentUserName} · ` : ''}
           {currentRole === 'head_chef' ? 'Bosh Oshpaz Paneli' : 'Menejer Paneli'}
         </span>
         {onCloseMobile && (
