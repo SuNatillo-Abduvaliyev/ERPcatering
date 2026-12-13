@@ -1,6 +1,11 @@
-import { db, auth } from '../firebase/config';
-import { doc, setDoc, getDoc } from 'firebase/firestore';
+import { db } from '../firebase/config';
+import { doc, setDoc } from 'firebase/firestore';
 import { UserProfile, UserRole } from '../types';
+import {
+  loadStaffSession,
+  saveStaffSession,
+  clearStaffSession,
+} from '../utils/authSession';
 
 export interface StaffCredentials {
   id: string;
@@ -36,8 +41,6 @@ export const PRESET_STAFF: StaffCredentials[] = [
   },
 ];
 
-const STORAGE_KEY = 'catering_auth_staff_session';
-
 class AuthService {
   private currentUser: UserProfile | null = null;
   private listeners: ((user: UserProfile | null) => void)[] = [];
@@ -47,32 +50,23 @@ class AuthService {
   }
 
   private loadSession() {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed && typeof parsed.id === 'string' && typeof parsed.role === 'string') {
-          this.currentUser = parsed as UserProfile;
-          return;
-        }
-      }
-      this.currentUser = null;
-    } catch {
-      this.currentUser = null;
-    }
+    this.currentUser = loadStaffSession();
   }
 
   public getCurrentUser(): UserProfile | null {
+    if (!this.currentUser) {
+      this.currentUser = loadStaffSession();
+    }
     return this.currentUser;
   }
 
   public getCurrentRole(): UserRole | null {
-    return this.currentUser?.role || null;
+    return this.getCurrentUser()?.role || null;
   }
 
   public onAuthChange(callback: (user: UserProfile | null) => void): () => void {
     this.listeners.push(callback);
-    callback(this.currentUser);
+    callback(this.getCurrentUser());
     return () => {
       this.listeners = this.listeners.filter((l) => l !== callback);
     };
@@ -123,7 +117,7 @@ class AuthService {
     };
 
     this.currentUser = profile;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
+    saveStaffSession(profile);
 
     // Background sync to Firestore staff_users collection
     setDoc(
@@ -157,7 +151,7 @@ class AuthService {
     };
 
     this.currentUser = profile;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
+    saveStaffSession(profile);
 
     // Background sync to Firestore staff_users collection
     setDoc(
@@ -182,7 +176,7 @@ class AuthService {
    */
   public logout() {
     this.currentUser = null;
-    localStorage.removeItem(STORAGE_KEY);
+    clearStaffSession();
     this.notify();
   }
 }

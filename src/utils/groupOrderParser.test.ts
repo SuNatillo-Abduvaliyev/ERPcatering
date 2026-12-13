@@ -279,3 +279,52 @@ Kofe berilmasin🙅‍♀🙅‍♀
   assert.equal(perzola.set_sold_count, 25);
   assert.equal(perzola.replate_to_set, 10);
 });
+
+test('strictly rejects non-Zakaz numeric messages and prevents phantom dishes from address/note numbers', async () => {
+  const { startsWithZakazPrefix, looksLikeGroupOrder } = await import('./groupOrderParser');
+  const foods = JSON.parse(JSON.stringify(SAMPLE_FOODS)) as FoodCalculatorItem[];
+
+  // Non-Zakaz chatter with dishes and/or numbers must be rejected
+  const nonOrderSamples = [
+    'Osh 5',
+    'Manti 10 ketdi',
+    'Ishonchga 20 osh berildi',
+    'Say 15 bitali qoldi',
+    '120.000',
+    '12:30_13:30',
+    'Bugun zakazlar 25 ta bo‘ldi',
+    'Zakazda 4 ta osh bor edi',
+    'Osh 2\nManti 3\n901234567',
+  ];
+
+  for (const sample of nonOrderSamples) {
+    assert.equal(startsWithZakazPrefix(sample), false, `Expected non-Zakaz: ${sample}`);
+    assert.equal(looksLikeGroupOrder(sample), false, `Expected looksLikeGroupOrder=false: ${sample}`);
+    const res = processGroupOrderMessage(sample, foods, 'osiyo', true);
+    assert.equal(res.success, false);
+    assert.equal(res.order, null);
+  }
+
+  // Stock remains 100% untouched after all non-Zakaz chatter
+  assert.equal(foods.find((f) => f.id === 'food_osh')?.set_sold_count, 0);
+  assert.equal(foods.find((f) => f.id === 'food_manti')?.single_sold_count, 0);
+  assert.equal(foods.length, 3);
+
+  // Valid Zakaz with numeric address/note lines ("3 qavat", "15 minutda") only deducts real dishes
+  const validRes = processGroupOrderMessage(
+    `Zakaz 77 Ali
+Osh 2
+3 qavat
+15 minutda
++998901112233`,
+    foods,
+    'osiyo',
+    true
+  );
+  assert.equal(validRes.success, true);
+  assert.equal(validRes.order?.totalQuantity, 2);
+  assert.equal(validRes.order?.items.length, 1);
+  assert.equal(foods.length, 3);
+  assert.equal(foods.find((f) => f.id === 'food_osh')?.set_sold_count, 2);
+});
+

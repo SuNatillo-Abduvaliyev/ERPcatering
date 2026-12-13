@@ -45,6 +45,10 @@ import {
   ORDER_TEMPLATES,
 } from './src/utils/groupOrderParser';
 import {
+  applyManualOrderCorrection,
+  removeOrCancelGroupOrder,
+} from './src/utils/orderCorrection';
+import {
   parseKollektivMenu,
   applyKollektivMenuToFoods,
   isKollektivMenuText,
@@ -55,6 +59,7 @@ import {
   saveStateToFirestore,
   subscribeDailyProductionPlan,
   saveGroupOrderToFirestore,
+  deleteGroupOrderFromFirestore,
   saveGroupOrderPaymentStatusToFirestore,
   loadLavkaWeeklyHistoryFromFirestore,
   saveBotCashTransactionToFirestore,
@@ -1593,16 +1598,17 @@ async function processAdminConversationalMessage(
     };
   }
 
-  // 5. Natural language sales or dispatch parsing
+  // 5. Natural language sales or dispatch parsing (ONLY in private admin DM, NEVER in group chats!)
   let actionTaken = false;
   let responseText = '';
 
-  const matchedNaturalFood =
-    matchFoodItem(trimmed, foodItems) ||
-    foodItems.find((f) => lower.includes(f.food_name.toLowerCase())) ||
-    null;
+  const matchedNaturalFood = !isGroup
+    ? matchFoodItem(trimmed, foodItems) ||
+      foodItems.find((f) => lower.includes(f.food_name.toLowerCase())) ||
+      null
+    : null;
 
-  if (matchedNaturalFood) {
+  if (!isGroup && matchedNaturalFood) {
     const food = matchedNaturalFood;
     const m = trimmed.match(/(\d+)/);
     const qty = m ? parseInt(m[1], 10) : 1;
@@ -1897,6 +1903,133 @@ app.post('/api/food-calculator/update-order-status', async (req, res) => {
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err?.message || 'Ichki server xatosi' });
+  }
+});
+
+// 1.2.b Qo'lda zakazni tahrirlash (Admin / Mini App) — eski taomlarni qaytarib, yangisini aniq hisoblab qayta ayiradi
+app.post('/api/food-calculator/edit-group-order', async (req, res) => {
+  try {
+    await hydrationPromise;
+    await ensureCurrentTashkentDayLoaded();
+
+    const { orderId, items, branch, channel, groupTitle, clientPhone, clientUsername, targetTime, notes, editedBy } =
+      req.body || {};
+
+    if (!orderId || typeof orderId !== 'string') {
+      return res.status(400).json({ success: false, error: 'Buyurtma ID kiritilmadi' });
+    }
+
+    const existingIdx = groupOrders.findIndex((o) => o.id === orderId);
+    if (existingIdx === -1) {
+      return res.status(404).json({ success: false, error: 'Buyurtma topilmadi' });
+    }
+
+    const existingOrder = groupOrders[existingIdx];
+    const correction = applyManualOrderCorrection(
+      existingOrder,
+      {
+        items,
+        branch,
+        channel,
+        groupTitle,
+        clientPhone,
+        clientUsername,
+        targetTime,
+        notes,
+        editedBy: typeof editedBy === 'string' && editedBy.trim() ? editedBy.trim() : 'Admin (Mini App)',
+      },
+      foodItems
+    );
+
+    if (!correction.success || !correction.order) {
+      return res.status(400).json({ success: false, error: correction.error || 'Zakazni yangilab bo‘lmadi' });
+    }
+
+    groupOrders[existingIdx] = correction.order;
+    initCounterOutput();
+    await persistCurrentState();
+    await saveGroupOrderToFirestore(correction.order);
+
+    // Sync linked cash transaction if order was already marked paid
+    if (
+      (correction.order.paymentStatus === 'paid_cash' || correction.order.paymentStatus === 'paid_card') &&
+      correction.order.status !== 'cancelled'
+    ) {
+      const confirmedAmt =
+        correction.order.paidAmount && correction.order.paidAmount > 0
+          ? correction.order.paidAmount
+          : correction.order.totalAmount;
+      if (confirmedAmt > 0) {
+        await saveBotCashTransactionToFirestore({
+          id: `tx_tg_${correction.order.id}`,
+          idempotency_key: `TG_ORD_${correction.order.id}`,
+          type: 'order_income',
+          category: 'savdo',
+          branch: correction.order.branch || 'osiyo',
+          amount: confirmedAmt,
+          payment_method: correction.order.paymentStatus === 'paid_card' ? 'card' : 'cash',
+          reference_id: correction.order.id,
+          performed_by: correction.order.editedBy || 'Admin (Mini App)',
+          description: `Qo‘lda tuzatilgan zakaz: ${correction.order.orderNumber} (${correction.order.totalQuantity} porsiya)`,
+          timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16),
+        });
+      } else {
+        await deleteBotCashTransactionFromFirestore(`tx_tg_${correction.order.id}`);
+      }
+    }
+
+    return res.json({
+      success: true,
+      order: correction.order,
+      foods: foodItems,
+      group_orders: groupOrders,
+      peresipkaAlerts: correction.peresipkaAlerts,
+      shortageAlerts: correction.shortageAlerts,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Zakazni tahrirlashda server xatosi' });
+  }
+});
+
+// 1.2.c Xato zakazni butunlay o'chirish yoki bekor qilish — taomlar soni va peresipkani 100% joyiga qaytaradi
+app.post('/api/food-calculator/delete-group-order', async (req, res) => {
+  try {
+    await hydrationPromise;
+    await ensureCurrentTashkentDayLoaded();
+
+    const { orderId, mode = 'delete' } = req.body || {};
+    if (!orderId || typeof orderId !== 'string') {
+      return res.status(400).json({ success: false, error: 'Buyurtma ID kiritilmadi' });
+    }
+
+    const existingOrder = groupOrders.find((o) => o.id === orderId);
+    if (!existingOrder) {
+      return res.status(404).json({ success: false, error: 'Buyurtma topilmadi' });
+    }
+
+    const safeMode = mode === 'cancel' ? 'cancel' : 'delete';
+    const removal = removeOrCancelGroupOrder(existingOrder, foodItems, groupOrders, safeMode);
+    groupOrders = removal.groupOrders;
+
+    initCounterOutput();
+    await persistCurrentState();
+    await deleteBotCashTransactionFromFirestore(`tx_tg_${orderId}`);
+
+    if (safeMode === 'delete') {
+      await deleteGroupOrderFromFirestore(orderId);
+    } else {
+      await saveGroupOrderToFirestore(removal.order);
+    }
+
+    return res.json({
+      success: true,
+      deletedOrderId: safeMode === 'delete' ? orderId : undefined,
+      order: removal.order,
+      foods: foodItems,
+      group_orders: groupOrders,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Zakazni o‘chirishda server xatosi' });
   }
 });
 

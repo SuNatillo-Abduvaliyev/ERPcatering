@@ -62,7 +62,8 @@ Manti 4
 12:30
 
 901234567`,
-  mahalla: `Кфс 30
+  mahalla: `Zakaz(Mahalla):
+Кфс 30
 Лагмон 40
 Балеро 20
 Мошкичири 25
@@ -193,35 +194,36 @@ export function extractClientUsername(rawText: string): string | undefined {
 }
 
 /**
- * Detect whether a Telegram message is likely a customer/branch group order
- * (supports Cyrillic & Latin dish names, multi-line or 1-line orders with qty)
+ * Strictly verify that a message begins with "Zakaz" (or "Zakz" / "Заказ")
+ * optionally preceded only by leading emojis, symbols, bullets, or whitespace.
+ * Messages that merely mention numbers, dish counts, or "zakaz" mid-sentence are NOT orders.
+ */
+export function startsWithZakazPrefix(rawText: string): boolean {
+  const lines = rawText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  if (lines.length === 0) return false;
+
+  const firstLineClean = lines[0]
+    .replace(
+      /^[0-9#*]\uFE0F?\u20E3|^[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u200D\uFE0F\u20E3❤️✅✔️📌🔥📋•\-*#"':.\s]+/gu,
+      ''
+    )
+    .trim();
+
+  return /^(?:zakaz|zakz|заказ)(?=$|[\s:(#№\d\-_,.!❤️📌🔥✅✔️])/i.test(firstLineClean);
+}
+
+/**
+ * Detect whether a Telegram message is a valid group order.
+ * Only messages starting with "Zakaz" (e.g., "Zakaz 34", "❤️ Zakaz ❤️ 22", "Zakaz(Lavka) 4")
+ * are treated as orders; all other numeric messages or dish chatter are ignored as non-orders.
  */
 export function looksLikeGroupOrder(rawText: string): boolean {
   const trimmed = rawText.trim();
   if (!trimmed) return false;
-  const lower = trimmed.toLowerCase();
-
-  // Explicit order keywords
-  if (/(?:zakz|zakaz|заказ|buyurtma|order\s*#?\d)/i.test(lower)) {
-    return true;
-  }
-
-  // Must not be a question or informational query
-  if (trimmed.includes('?')) return false;
-
-  // Check if message contains any known dish alias AND a number/quantity
-  const hasQty = /\b\d+\b/.test(trimmed);
-  if (!hasQty) return false;
-
-  for (const aliases of Object.values(DISH_ALIASES)) {
-    for (const alias of aliases) {
-      if (lower.includes(alias)) {
-        return true;
-      }
-    }
-  }
-
-  return false;
+  return startsWithZakazPrefix(trimmed);
 }
 
 const KNOWN_LAVKA_LOCATIONS = [
@@ -252,7 +254,7 @@ const KNOWN_LAVKA_LOCATIONS = [
   'lisunova',
 ];
 
-const CANONICAL_FOOD_META: Record<string, { name: string; bitaliOnly: boolean }> = {
+export const CANONICAL_FOOD_META: Record<string, { name: string; bitaliOnly: boolean }> = {
   food_qozon_kabob: { name: 'Qozon Kabob', bitaliOnly: false },
   food_kuriniy_kebab: { name: 'Куриный казан кебаб', bitaliOnly: false },
   food_kotlet: { name: 'Котлет', bitaliOnly: false },
@@ -282,7 +284,7 @@ const CANONICAL_FOOD_META: Record<string, { name: string; bitaliOnly: boolean }>
   food_perzola: { name: 'Перзола (Perzola)', bitaliOnly: false },
 };
 
-function resolveCanonicalFoodId(query: string): string | null {
+export function resolveCanonicalFoodId(query: string): string | null {
   const q = query.toLowerCase().trim();
   const candidates: Array<{ foodId: string; aliasLen: number }> = [];
   for (const [foodId, aliases] of Object.entries(DISH_ALIASES)) {
@@ -387,6 +389,14 @@ export function parseRawGroupOrderMessage(
         headerRemainder = afterMatch;
         noteLines.push(afterMatch);
       }
+      continue;
+    }
+
+    // Header-only Zakaz tag line without an order number (e.g. "Zakaz(Mahalla):" or "Zakaz(Lavka):")
+    const headerOnlyMatch = stripEmojisAndKeycaps(line)
+      .trim()
+      .match(/^(?:zakz|zakaz|заказ)(?:\s*\([^)]*\))?[\s:：\-–—]*$/i);
+    if (headerOnlyMatch && !orderNumber) {
       continue;
     }
 
@@ -1001,6 +1011,15 @@ export function processGroupOrderMessage(
   shortageAlerts?: ShortageAlertEvent[];
   error?: string;
 } {
+  if (!startsWithZakazPrefix(rawText)) {
+    return {
+      success: false,
+      order: null,
+      summaryMessage: '',
+      error: 'Buyurtma "Zakaz" so‘zi bilan boshlanishi shart (bu xabar buyurtma emas).',
+    };
+  }
+
   const parsed = parseRawGroupOrderMessage(rawText, defaultBranch, lockBranch);
 
   if (parsed.rawDishes.length === 0) {
@@ -1028,11 +1047,15 @@ export function processGroupOrderMessage(
         food = foods.find((f) => f.id === canonicalId) || null;
       }
       if (!food) {
-        const meta = canonicalId ? CANONICAL_FOOD_META[canonicalId] : undefined;
+        // Ignore unrecognized non-dish numeric note/address lines (e.g., "3 qavat", "15 minutda", "20-dom")
+        if (!canonicalId) {
+          continue;
+        }
+        const meta = CANONICAL_FOOD_META[canonicalId];
         const normName = meta?.name || normalizeFoodName(rawDish.nameQuery);
         const isBitaliOnly = meta ? meta.bitaliOnly : parsed.requestedContainer !== 'set';
         const newFood: FoodCalculatorItem = {
-          id: canonicalId || `food_${Date.now()}_${Math.random().toString(36).substring(7)}`,
+          id: canonicalId,
           food_name: normName,
           set_planned_count: 0,
           single_planned_count: 0,
@@ -1340,12 +1363,16 @@ export function reconcileOrdersOntoFoods(
       // Resolve true containerType dynamically against today's Kollektiv menu `is_bitali_only` and any inline override
       let effectiveContainer: 'set' | 'single' = 'single';
       if (branch === 'osiyo' && channel === 'chaka_savdo' && !food.is_bitali_only && food.set_planned_count > 0) {
-        const matchedRaw = parsedReconcile?.rawDishes.find((rd) => {
-          const matchedFood = matchFoodItem(rd.nameQuery, updated);
-          return matchedFood?.id === food!.id;
-        });
-        const desired = matchedRaw?.containerOverride || parsedReconcile?.requestedContainer || 'set';
-        effectiveContainer = desired === 'single' ? 'single' : 'set';
+        if (order.isManuallyEdited) {
+          effectiveContainer = item.containerType === 'set' ? 'set' : 'single';
+        } else {
+          const matchedRaw = parsedReconcile?.rawDishes.find((rd) => {
+            const matchedFood = matchFoodItem(rd.nameQuery, updated);
+            return matchedFood?.id === food!.id;
+          });
+          const desired = matchedRaw?.containerOverride || parsedReconcile?.requestedContainer || 'set';
+          effectiveContainer = desired === 'single' ? 'single' : 'set';
+        }
       }
       item.containerType = effectiveContainer;
       item.peresipkaApplied = undefined;

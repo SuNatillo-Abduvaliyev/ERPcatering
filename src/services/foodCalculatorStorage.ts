@@ -136,6 +136,16 @@ export async function saveGroupOrderToFirestore(order: GroupOrder): Promise<bool
   }
 }
 
+export async function deleteGroupOrderFromFirestore(orderId: string): Promise<boolean> {
+  try {
+    await deleteDoc(doc(db, 'group_orders', orderId));
+    return true;
+  } catch (err: any) {
+    console.warn(`[Firestore] deleteGroupOrder ogohlantirish (${orderId}):`, err.message);
+    return false;
+  }
+}
+
 /**
  * GroupOrder qarz (Qarzga oldi / Qarz yopildi) maydonlarini Firestore'ga saqlash
  */

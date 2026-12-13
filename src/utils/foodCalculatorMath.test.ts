@@ -136,12 +136,18 @@ test('Ishonchli Taom group orders always force Bittali container, lock branch, a
     createDish({ id: 'food_osh', food_name: 'Ош (Плов)', set_planned_count: 20, single_planned_count: 5 }),
   ];
 
-  // Cyrillic order without "zakaz" word is still detected
-  assert.equal(looksLikeGroupOrder('Манти 3\nОш 2\n901234567'), true);
+  // Non-Zakaz messages (even with dishes and numbers) MUST NOT be detected as orders
+  assert.equal(looksLikeGroupOrder('Манти 3\nОш 2\n901234567'), false);
+  assert.equal(looksLikeGroupOrder('Osh 5 ta ketdi'), false);
+  assert.equal(looksLikeGroupOrder('Bugungi zakaz nechta? Osh 5'), false);
+  assert.equal(looksLikeGroupOrder('Zakazda 5 ta osh bormi?'), false);
   assert.equal(looksLikeGroupOrder('Nechta qoldi?'), false);
+  assert.equal(looksLikeGroupOrder('Zakaz 15\nOsh 2'), true);
+  assert.equal(looksLikeGroupOrder('❤️ Zakaz ❤️ 22 Азияга\nOsh 2'), true);
+  assert.equal(looksLikeGroupOrder('Zakaz(Lavka) 4: kadishva\n9 Osh'), true);
 
   // Bound Ishonchli group order even mentioning "osiyo" and "setli" stays locked to ishonch + single
-  const ishonchRes = processGroupOrderMessage('Osiyo kuryer setli\nOsh 3\n+998901234567', foods, 'ishonch', true);
+  const ishonchRes = processGroupOrderMessage('Zakaz 12 Osiyo kuryer setli\nOsh 3\n+998901234567', foods, 'ishonch', true);
   assert.equal(ishonchRes.success, true);
   assert.ok(ishonchRes.order);
   assert.equal(ishonchRes.order.branch, 'ishonch');
@@ -200,8 +206,9 @@ test('Mahalla Catering repeated Telegram message edits sum blocks cleanly with Z
     createDish({ id: 'food_shashlik', food_name: 'Tovuq Shashlik', set_planned_count: 20, single_planned_count: 40 }),
   ];
 
-  // Initial message from Admin
-  const msg1 = `Кфс 30
+  // Initial message from Admin (starts with Zakaz(Mahalla))
+  const msg1 = `Zakaz(Mahalla):
+Кфс 30
 Лагмон 40
 Балеро 20
 Мошкичири 25
@@ -472,7 +479,7 @@ test('parseCaptionHints and createBrandedMenuPoster generate valid PNG poster', 
 test('Mahalla order (Say, Nagets, Kuritsa s gribami, Krilishki, Bifshteks) reconciles cleanly with Bitali Kollektiv menu', () => {
   const preMenuFoods: FoodCalculatorItem[] = [];
   const orderRes = processGroupOrderMessage(
-    'Mahalla\n\nСай 40\nНагетс 25\nКурица с грибами 40\nКрылышки 30\nБифштекс 5',
+    'Zakaz(Mahalla)\n\nСай 40\nНагетс 25\nКурица с грибами 40\nКрылышки 30\nБифштекс 5',
     preMenuFoods,
     'osiyo',
     true

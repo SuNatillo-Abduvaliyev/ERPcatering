@@ -460,6 +460,8 @@ export interface OrderEditHistoryEntry {
   addedItems: Array<{ foodName: string; quantity: number }>;
   totalAfter: number;
   isInitial?: boolean;
+  isManualCorrection?: boolean;
+  editedBy?: string;
 }
 
 export interface LavkaWeeklyDishRecord {
@@ -484,6 +486,8 @@ export interface GroupOrder {
   telegramMessageKey?: string;
   editCount?: number;
   updatedAt?: string;
+  isManuallyEdited?: boolean;
+  editedBy?: string;
   editHistory?: OrderEditHistoryEntry[];
   clientUsername?: string;
   paymentStatus?: OrderPaymentStatus;

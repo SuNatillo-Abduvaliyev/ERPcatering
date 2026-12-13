@@ -44,6 +44,10 @@ import {
 } from '../../utils/calculator';
 import { ParsedDailyMenuResult } from '../../utils/menuParser';
 import { getTashkentDateKey } from '../../utils/tashkentTime';
+import {
+  GroupOrderEditModal,
+  GroupOrderEditSavePayload,
+} from '../modals/GroupOrderEditModal';
 
 interface TelegramMiniAppProps {
   onBackToDashboard?: () => void;
@@ -130,6 +134,9 @@ export const TelegramMiniAppView: React.FC<TelegramMiniAppProps> = ({
   const [editSinglePlanned, setEditSinglePlanned] = useState<number>(0);
   const [editSetExcess, setEditSetExcess] = useState<number>(0);
   const [editSingleExcess, setEditSingleExcess] = useState<number>(0);
+
+  // 4. Manual Group Order Edit & Delete Modal
+  const [editingGroupOrder, setEditingGroupOrder] = useState<GroupOrder | null>(null);
 
   // Setup Telegram WebApp SDK + zero-email Telegram user verification
   useEffect(() => {
@@ -482,6 +489,73 @@ export const TelegramMiniAppView: React.FC<TelegramMiniAppProps> = ({
     }
   };
 
+  // 8. MANUAL ORDER EDIT & ERRONEOUS ORDER DELETE (with full stock & Peresipka recalculation)
+  const handleSaveGroupOrderCorrection = async (payload: GroupOrderEditSavePayload) => {
+    if (isHistorical || isUpdating) return;
+    setIsUpdating(true);
+    triggerHaptic('medium');
+    try {
+      const editedBy = tgUser?.username
+        ? `@${tgUser.username}`
+        : tgUser?.first_name || 'Admin (Mini App)';
+      const res = await fetch('/api/food-calculator/edit-group-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload, editedBy }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        if (Array.isArray(data.foods)) setFoods(data.foods);
+        if (Array.isArray(data.group_orders)) setGroupOrders(data.group_orders);
+        setPaymentAmountsDraft((prev) => {
+          if (!(payload.orderId in prev)) return prev;
+          const next = { ...prev };
+          delete next[payload.orderId];
+          return next;
+        });
+        setEditingGroupOrder(null);
+        const peresipkaCount = Array.isArray(data.peresipkaAlerts) ? data.peresipkaAlerts.length : 0;
+        showToast(
+          `✅ ${data.order?.orderNumber || 'Zakaz'} tuzatildi va qoldiqlar qayta hisoblandi!${
+            peresipkaCount > 0 ? ' (Peresipka yangilandi)' : ''
+          }`
+        );
+      } else {
+        showToast(data.error || 'Zakazni saqlab bo‘lmadi', 'warn');
+      }
+    } catch (e: any) {
+      showToast(e.message || 'Tahrirlashda xatolik yuz berdi', 'warn');
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
+  const handleDeleteGroupOrder = async (orderId: string) => {
+    if (isHistorical || isUpdating) return;
+    setIsUpdating(true);
+    triggerHaptic('warning');
+    try {
+      const res = await fetch('/api/food-calculator/delete-group-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId, mode: 'delete' }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        if (Array.isArray(data.foods)) setFoods(data.foods);
+        if (Array.isArray(data.group_orders)) setGroupOrders(data.group_orders);
+        setEditingGroupOrder(null);
+        showToast('🗑 Xato zakaz o‘chirildi va barcha taomlar qoldiqqa qaytarildi.', 'info');
+      } else {
+        showToast(data.error || 'Zakazni o‘chirib bo‘lmadi', 'warn');
+      }
+    } catch (e: any) {
+      showToast(e.message || 'O‘chirishda xatolik yuz berdi', 'warn');
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
   // Overall zero-sum calculations across all foods
   const overallTotalCooked = foods.reduce((sum, f) => sum + calculateTotalCooked(f), 0);
   const overallDispatched = foods.reduce((sum, f) => sum + calculateDispatchedOrSold(f), 0);
@@ -825,22 +899,28 @@ export const TelegramMiniAppView: React.FC<TelegramMiniAppProps> = ({
         </div>
       </header>
 
-      {/* Quick feedback toast */}
+      {/* Quick feedback toast (viewport-anchored so visible at any scroll position) */}
       {feedbackMsg && (
         <div
-          className={`border-b px-4 py-2 text-xs flex items-center justify-between animate-fadeIn ${
+          role="status"
+          className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1.5rem)] max-w-md rounded-2xl border px-4 py-3 text-xs flex items-center justify-between shadow-2xl backdrop-blur-md animate-fadeIn ${
             feedbackMsg.type === 'warn'
-              ? 'bg-amber-950/90 text-amber-300 border-amber-500/40'
+              ? 'bg-amber-950/95 text-amber-200 border-amber-500/50'
               : feedbackMsg.type === 'info'
-              ? 'bg-blue-950/90 text-blue-300 border-blue-500/40'
-              : 'bg-emerald-950/90 text-emerald-300 border-emerald-500/40'
+              ? 'bg-blue-950/95 text-blue-200 border-blue-500/50'
+              : 'bg-emerald-950/95 text-emerald-200 border-emerald-500/50'
           }`}
         >
           <div className="flex items-center space-x-2">
             <Sparkles className="w-4 h-4 shrink-0" />
-            <span>{feedbackMsg.text}</span>
+            <span className="font-medium">{feedbackMsg.text}</span>
           </div>
-          <button type="button" onClick={() => setFeedbackMsg(null)} className="font-bold ml-2">
+          <button
+            type="button"
+            onClick={() => setFeedbackMsg(null)}
+            aria-label="Xabarni yopish"
+            className="min-h-[36px] min-w-[36px] flex items-center justify-center font-bold ml-2 shrink-0"
+          >
             ✕
           </button>
         </div>
@@ -1481,7 +1561,7 @@ export const TelegramMiniAppView: React.FC<TelegramMiniAppProps> = ({
                     {list.map((order) => (
                       <div
                         key={order.id}
-                        className="bg-slate-950 border border-slate-850 rounded-xl p-2.5 space-y-1.5"
+                        className="bg-slate-950 border border-slate-850 rounded-xl p-2.5 space-y-2"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center flex-wrap gap-1.5">
@@ -1505,8 +1585,13 @@ export const TelegramMiniAppView: React.FC<TelegramMiniAppProps> = ({
                                 🏘️ Mahalla
                               </span>
                             )}
+                            {order.isManuallyEdited && (
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                                ✏️ Tuzatilgan
+                              </span>
+                            )}
                           </div>
-                          <span className="text-[10px] font-mono text-slate-400">{order.targetTime}</span>
+                          <span className="text-[10px] font-mono text-slate-400 shrink-0">{order.targetTime}</span>
                         </div>
 
                         <div className="flex flex-wrap gap-1.5 text-[11px]">
@@ -1522,6 +1607,31 @@ export const TelegramMiniAppView: React.FC<TelegramMiniAppProps> = ({
                             </span>
                           ))}
                         </div>
+
+                        {order.notes && (
+                          <div className="text-[10px] text-slate-400 truncate">
+                            Izoh: <span className="text-slate-300">{order.notes}</span>
+                          </div>
+                        )}
+
+                        {!isHistorical && (
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-900">
+                            <span className="text-[11px] text-slate-400 font-mono whitespace-nowrap">
+                              Jami: <strong className="text-slate-200">{order.totalQuantity} ta</strong> •{' '}
+                              {(order.totalAmount || 0).toLocaleString('uz-UZ')} so‘m
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setEditingGroupOrder(order)}
+                              disabled={isUpdating}
+                              aria-label={`${order.orderNumber} zakazini tahrirlash yoki o‘chirish`}
+                              className="min-h-[44px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-500/30 text-[11px] font-bold flex items-center gap-1.5 active:scale-95 transition-all shrink-0"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>Tahrirlash</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -2170,12 +2280,25 @@ export const TelegramMiniAppView: React.FC<TelegramMiniAppProps> = ({
                               </div>
                             </div>
 
-                            <div className="text-[11px] text-slate-300">
-                              {ord.items.map((it) => `${it.foodName} (${it.quantity} ta)`).join(', ')}
-                              {ord.clientPhone && ord.clientPhone !== 'Kiritilmagan' && (
-                                <span className="ml-2 text-slate-400 font-mono inline-flex items-center gap-1">
-                                  <Phone className="w-3 h-3" /> {ord.clientPhone}
-                                </span>
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
+                              <div className="min-w-0">
+                                {ord.items.map((it) => `${it.foodName} (${it.quantity} ta)`).join(', ')}
+                                {ord.clientPhone && ord.clientPhone !== 'Kiritilmagan' && (
+                                  <span className="ml-2 text-slate-400 font-mono inline-flex items-center gap-1">
+                                    <Phone className="w-3 h-3" /> {ord.clientPhone}
+                                  </span>
+                                )}
+                              </div>
+                              {!isHistorical && (
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingGroupOrder(ord)}
+                                  aria-label={`${ord.orderNumber} tarkibini tuzatish`}
+                                  className="min-h-[36px] px-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-500/30 text-[10px] font-bold flex items-center gap-1 shrink-0"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                  <span>Tuzatish</span>
+                                </button>
                               )}
                             </div>
 
@@ -2655,6 +2778,20 @@ export const TelegramMiniAppView: React.FC<TelegramMiniAppProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL 5: MANUAL GROUP ORDER EDIT & ERRONEOUS ORDER DELETE                 */}
+      {/* ========================================================================= */}
+      {editingGroupOrder && !isHistorical && (
+        <GroupOrderEditModal
+          order={editingGroupOrder}
+          foods={foods}
+          isSaving={isUpdating}
+          onClose={() => setEditingGroupOrder(null)}
+          onSave={handleSaveGroupOrderCorrection}
+          onDelete={handleDeleteGroupOrder}
+        />
       )}
     </div>
   );
