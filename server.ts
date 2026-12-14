@@ -43,7 +43,6 @@ import {
   reconcileOrdersOntoFoods,
   matchFoodItem,
   ORDER_TEMPLATES,
-  buildFunnyUnknownDishReply,
 } from './src/utils/groupOrderParser';
 import {
   applyManualOrderCorrection,
@@ -1350,16 +1349,6 @@ async function processAdminConversationalMessage(
         };
       }
 
-      if (editedResult.errorCode === 'UNRECOGNIZED_DISH' && editedResult.unrecognizedDishes?.length) {
-        return {
-          replyText: buildFunnyUnknownDishReply(
-            activeBranch,
-            editedResult.unrecognizedDishes,
-            existingOrder.orderNumber
-          ),
-          reactionEmoji: '🤔',
-        };
-      }
       return { replyText: '' };
     }
 
@@ -1425,14 +1414,13 @@ async function processAdminConversationalMessage(
       };
     }
 
-    if (orderResult.errorCode === 'UNRECOGNIZED_DISH' && orderResult.unrecognizedDishes?.length) {
+    if (orderResult.errorCode === 'UNRECOGNIZED_DISH') {
+      if (isGroup) {
+        return { replyText: '' };
+      }
       return {
-        replyText: buildFunnyUnknownDishReply(
-          activeBranch,
-          orderResult.unrecognizedDishes,
-          orderResult.parsedOrderNumber
-        ),
-        reactionEmoji: '🤔',
+        replyText: `⚠️ ${orderResult.error || 'Taom nomi aniqlanmadi.'}`,
+        keyboardMarkup: getFoodCalculatorKeyboardMarkup(false),
       };
     }
   }
